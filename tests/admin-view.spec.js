@@ -50,7 +50,10 @@ test.describe('finding your way around', () => {
       ['Setup',      /Prayer times|Salah/i],
       ['Alerts',     /Notifications/i],
       ['Alerts',     /reminder/i],
-      ['Appearance', /Background/],
+      /* In the Study Café (the default) the scene is the background, so
+         Appearance has Ambience where the Background card was; the
+         Background card comes back on the other themes. */
+      ['Appearance', /^Ambience$/],
       ['System',     /Sync/i],
       ['System',     /Backup, restore, reset/],
     ];

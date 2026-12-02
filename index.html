@@ -26,7 +26,17 @@
 <script>
   /* Apply theme + background before CSS loads to prevent flash */
   try {
-    document.documentElement.setAttribute('data-theme', localStorage.getItem('madinah_theme') || 'night');
+    /* Study Café is the default. A device that had a theme saved switches
+       over once — after that its choice in Admin → Appearance stands. */
+    if (!localStorage.getItem('madinah_cafe_switched')) {
+      localStorage.setItem('madinah_theme', 'cafe');
+      localStorage.setItem('madinah_cafe_switched', '1');
+    }
+    document.documentElement.setAttribute('data-theme', localStorage.getItem('madinah_theme') || 'cafe');
+    try {
+      const _c = JSON.parse(localStorage.getItem('madinah_cafe_v1') || '{}') || {};
+      document.documentElement.setAttribute('data-cafe-style', ['paper','frosted','espresso'].includes(_c.style) ? _c.style : 'paper');
+    } catch { document.documentElement.setAttribute('data-cafe-style', 'paper'); }
     const _bg = JSON.parse(localStorage.getItem('madinah_bg'));
     if (_bg?.url) {
       const s = document.documentElement.style;
@@ -155,6 +165,34 @@ tailwind.config = {
     --accent-ring: rgba(86,212,112,.35);
   }
 
+  /* Study Café — ported from Folio. Espresso-and-cream chrome: the
+     header, menus and anything that sits straight on the scene. The
+     cards take their own palette from the card style (Paper, Frosted,
+     Espresso), set on <html data-cafe-style> — see the CAFÉ block at the
+     end of this sheet. */
+  [data-theme="cafe"] {
+    --s0: #16100c;  --s1: #1d1510;  --s12: #211811;  --s2: #2a1f17;
+    --s3: #3a2b20;  --s4: #523e2d;
+    --f0: #f6ead8;  --f1: #e3cfb5;  --f2: #c3a688;
+    --accent:      #d4a373;
+    --accent-15:   rgba(212,163,115,.15);
+    --accent-25:   rgba(212,163,115,.25);
+    --accent-30:   rgba(212,163,115,.30);
+    --accent-50:   rgba(212,163,115,.50);
+    --accent-glow: rgba(212,163,115,.45);
+    --mark-from:   #d4a373;  --mark-to: #8c4f22;
+    --mark-glow:   rgba(212,163,115,.6);
+    --fill:        rgba(255,232,205,.07);
+    --fill-hover:  rgba(255,232,205,.11);
+    --fill-active: rgba(255,232,205,.15);
+    --hairline:    rgba(255,232,205,.09);
+    --glass-rgb:   36 26 19;
+    --glass-spec:  rgba(255,240,220,.22);
+    --glass-edge:  rgba(255,232,205,.13);
+    --lens:        rgba(255,232,205,.15);
+    --accent-ring: rgba(212,163,115,.38);
+  }
+
   /* ── SHAPE & MOTION ───────────────────────────────────────────────
      One radius scale and one motion curve for the whole app, so nothing
      has to guess. The curve is the decelerating ease Apple uses
@@ -196,6 +234,14 @@ tailwind.config = {
   [data-theme] .bg-ink-800\/60 { background-color: color-mix(in srgb, var(--s2) 60%, transparent) !important; }
   [data-theme] .bg-ink-800\/40 { background-color: color-mix(in srgb, var(--s2) 40%, transparent) !important; }
   [data-theme] .focus\:border-strategy\/50:focus { border-color: var(--accent-50) !important; }
+  /* Hover washes go through the tokens too. As raw Tailwind they were a
+     fixed near-black, which was invisible on a dark theme and a dark
+     smear on the Study Café's paper cards. */
+  [data-theme] .hover\:bg-ink-700:hover     { background-color: var(--s3) !important; }
+  [data-theme] .hover\:bg-ink-800:hover     { background-color: var(--s2) !important; }
+  [data-theme] .hover\:bg-ink-800\/60:hover { background-color: color-mix(in srgb, var(--s2) 60%, transparent) !important; }
+  [data-theme] .hover\:bg-ink-800\/50:hover { background-color: color-mix(in srgb, var(--s2) 50%, transparent) !important; }
+  [data-theme] .hover\:bg-ink-800\/40:hover { background-color: color-mix(in srgb, var(--s2) 40%, transparent) !important; }
 
   /* ── SOFT CORNERS ─────────────────────────────────────────────────
      Tailwind's radii are re-pointed at the scale above rather than
@@ -584,10 +630,10 @@ tailwind.config = {
   input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
   input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 
-  .q-do        { background: linear-gradient(180deg, rgba(239,68,68,.10),  transparent 50%); border-color: rgba(239,68,68,.30)  !important; }
-  .q-plan      { background: linear-gradient(180deg, rgba(34,211,238,.10), transparent 50%); border-color: rgba(34,211,238,.30) !important; }
-  .q-delegate  { background: linear-gradient(180deg, rgba(245,158,11,.10), transparent 50%); border-color: rgba(245,158,11,.30) !important; }
-  .q-eliminate { background: linear-gradient(180deg, rgba(120,113,108,.10),transparent 50%); border-color: rgba(120,113,108,.30)!important; }
+  .q-do        { background: linear-gradient(180deg, rgba(239,68,68,.10),  transparent 50%), linear-gradient(180deg, var(--s12) 0%, var(--s1) 100%); border-color: rgba(239,68,68,.30)  !important; }
+  .q-plan      { background: linear-gradient(180deg, rgba(34,211,238,.10), transparent 50%), linear-gradient(180deg, var(--s12) 0%, var(--s1) 100%); border-color: rgba(34,211,238,.30) !important; }
+  .q-delegate  { background: linear-gradient(180deg, rgba(245,158,11,.10), transparent 50%), linear-gradient(180deg, var(--s12) 0%, var(--s1) 100%); border-color: rgba(245,158,11,.30) !important; }
+  .q-eliminate { background: linear-gradient(180deg, rgba(120,113,108,.10),transparent 50%), linear-gradient(180deg, var(--s12) 0%, var(--s1) 100%); border-color: rgba(120,113,108,.30)!important; }
 
   .drag-target { outline: 2px dashed color-mix(in srgb, var(--f0) 25%, transparent); outline-offset: -6px; }
 
@@ -602,6 +648,170 @@ tailwind.config = {
   /* ── BACKGROUND PHOTO/GIF LAYER ──────────────────────────────────── */
   #app-bg-img  { position: fixed; inset: 0; z-index: -2; background: var(--app-bg-img, none) center/cover no-repeat; background-color: var(--s0); }
   #app-bg-scrim{ position: fixed; inset: 0; z-index: -1; background: var(--app-bg-scrim, transparent); pointer-events: none; }
+
+  /* ── STUDY CAFÉ ───────────────────────────────────────────────────
+     Folio's café, brought across. A painted scene sits behind every
+     page; the header and anything written straight onto the scene stay
+     espresso-and-cream; cards and sheets take the card style's palette.
+
+     The card palette is scoped to the cards themselves rather than the
+     whole page (Folio's way) because a great deal here is written
+     directly onto the background — section headings, the task list on
+     Today, counts and hints — and that must stay light on the scene.
+     Custom properties inherit, so redefining the tokens on a card
+     recolours everything inside it, Tailwind overrides included. ── */
+  /* The body must not paint over the scene: it sits in front of anything
+     with a negative z-index. The page colour stays on <html>, i.e. the
+     canvas, underneath everything. */
+  [data-theme="cafe"] body.bg-tess, [data-theme="cafe"] body { background: transparent; background-image: none; }
+  .cafe-scene { position: fixed; pointer-events: none; z-index: -1; background-size: cover; background-position: center; }
+
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet, .cafe-paper) {
+    --s0: #fffaf2;  --s1: #f7eddc;  --s12: #fdf9f1;  --s2: #f2e5cd;
+    --s3: #e2d0b2;  --s4: #c9ad83;
+    --f0: #33241a;  --f1: #5a4331;  --f2: #7a5f46;
+    --accent:      #a8642f;
+    --accent-15:   rgba(168,100,47,.14);
+    --accent-25:   rgba(168,100,47,.22);
+    --accent-30:   rgba(168,100,47,.30);
+    --accent-50:   rgba(168,100,47,.50);
+    --accent-glow: rgba(168,100,47,.35);
+    --accent-ring: rgba(168,100,47,.35);
+    --fill:        rgba(70,45,25,.06);
+    --fill-hover:  rgba(70,45,25,.10);
+    --fill-active: rgba(70,45,25,.15);
+    --hairline:    rgba(255,255,255,.75);
+    --glass-rgb:   251 244 231;
+    --glass-spec:  rgba(255,255,255,.85);
+    --glass-edge:  rgba(92,64,40,.16);
+    --glass-shade: rgba(120,80,40,.10);
+    --lens:        rgba(255,255,255,.75);
+    --shadow-1:    0 1px 2px rgba(60,35,15,.16);
+    --shadow-2:    0 12px 28px -12px rgba(40,22,10,.55);
+    --shadow-3:    0 24px 60px -18px rgba(20,10,4,.7);
+    --glass-a-sheet: .97;
+    color: var(--f0);
+    color-scheme: light;
+  }
+  /* Stamp colours: bright on dark cards, deeper on paper. */
+  :root { --stamp-over: #f08a72; --stamp-warn: #f0b65c; --stamp-done: #9fd08e; }
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet) {
+    --stamp-over: #b4432f; --stamp-warn: #b5701c; --stamp-done: #4f7d4a;
+  }
+  /* The pillar colours were picked to glow on near-black; as text on
+     cream, cyan and amber all but vanish. Same hues, deeper. */
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet) .text-deen      { color: #047857 !important; }
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet) .text-tech      { color: #0e7490 !important; }
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet) .text-combat    { color: #b91c1c !important; }
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet) .text-character { color: #6d28d9 !important; }
+  /* Colours that are data — a pillar's, a beat band's — are written inline
+     and can't be swapped by class. Where they are text on paper, this
+     deepens them instead of letting cyan and amber wash out. */
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet) .ink-on-paper { filter: brightness(.62) saturate(1.35); }
+  [data-theme="cafe"][data-cafe-style="paper"] .card { box-shadow: 0 16px 34px -18px rgba(20,10,4,.75), inset 0 1px 0 rgba(255,255,255,.8); }
+  [data-theme="cafe"][data-cafe-style="paper"] .card-soft { background: #fcf6eb; }
+  [data-theme="cafe"][data-cafe-style="paper"] .card .card-soft { background: #f8eedd; }
+
+  [data-theme="cafe"][data-cafe-style="espresso"] :is(.card, .card-soft) {
+    --s12: #30231a;  --s1: #231912;  --s2: #2d2119;  --s3: #3d2d21;  --s4: #56412f;
+  }
+
+  [data-theme="cafe"][data-cafe-style="frosted"] :is(.card, .card-soft) {
+    --s12: rgba(60,45,34,.55); --s1: rgba(40,29,22,.55); --s2: rgba(255,245,230,.09);
+    --s3: rgba(255,240,222,.16); --s4: rgba(255,240,222,.30);
+    --f0: #fdf6ec; --f1: #efdfc9; --f2: #dcc8ae;
+    -webkit-backdrop-filter: blur(20px) saturate(1.3); backdrop-filter: blur(20px) saturate(1.3);
+  }
+
+  /* Native dropdown lists draw their options in the OS's colours unless
+     told otherwise — cream text on a white list in the café, or white on
+     white. Each theme names the scheme its selects sit on. */
+  [data-theme] select { color-scheme: dark; }
+  [data-theme] select option, [data-theme] select optgroup { background: var(--s2); color: var(--f0); }
+  [data-theme="cafe"][data-cafe-style="paper"] :is(.card, .card-soft, .glass-sheet) select option { background: #fbf3e2; color: #2a1d14; }
+
+  /* Written straight onto the scene: light, with a soft shadow so it
+     reads on a bright scene too. Not inside a card, where it is ink. */
+  .cafe-on-scene { color: #fff7ec; text-shadow: 0 1px 14px rgba(0,0,0,.5); }
+  .cafe-on-scene button { text-shadow: none; }
+  [data-theme="cafe"] .section-heading { text-shadow: 0 1px 12px rgba(0,0,0,.45); }
+  [data-theme="cafe"] :is(.card, .card-soft, .glass-sheet) .section-heading { text-shadow: none; }
+
+  .cafe-glass-btn { display: inline-flex; align-items: center; gap: 6px; background: rgba(255,248,238,.14); color: #fff7ec; border: 1px solid rgba(255,248,238,.28); border-radius: var(--r-pill); padding: 8px 14px; font-family: 'Manrope', sans-serif; font-size: 12.5px; font-weight: 600; cursor: pointer; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); transition: background var(--dur) var(--ease), transform 140ms var(--ease); }
+  .cafe-glass-btn:hover { background: rgba(255,248,238,.22); }
+  .cafe-glass-btn:active { transform: scale(.96); }
+  .cafe-name-btn { display: inline-flex; align-items: center; background: none; border: none; color: inherit; opacity: .7; cursor: pointer; font: inherit; padding: 3px 5px; border-radius: 6px; }
+  .cafe-name-btn:hover, .cafe-name-btn:focus-visible { opacity: 1; background: rgba(255,255,255,.14); outline: none; }
+  .cafe-name-input { font: inherit; color: inherit; text-shadow: none; background: rgba(255,248,238,.16); border: 1px solid rgba(255,248,238,.45); border-radius: 6px; padding: 2px 8px; width: 150px; outline: none; }
+  .cafe-name-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+
+  .cafe-cup .steam { opacity: 0; transform-box: fill-box; transform-origin: center; animation: cafeSteam 2.8s ease-in-out infinite; }
+  .cafe-cup .steam.s2 { animation-delay: .7s; }
+  .cafe-cup .steam.s3 { animation-delay: 1.4s; }
+  @keyframes cafeSteam { 0% { opacity: 0; transform: translateY(2px); } 40% { opacity: .9; } 100% { opacity: 0; transform: translateY(-3px); } }
+
+  /* Today's top row: stats · Up next · timer. Container queries rather than
+     breakpoints, so it reflows to the width it actually has. Grid items may
+     shrink — one long no-wrap line on the board would otherwise push the
+     row past a phone's edge. */
+  .cafe-wrap { container-type: inline-size; }
+  .cafe-top > *, .cafe-stats > *, .cafe-stats-row > * { min-width: 0; }
+  .cafe-top { display: grid; gap: 14px; grid-template-columns: minmax(150px,190px) minmax(0,1fr) minmax(250px,290px); }
+  .cafe-stats { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); align-content: start; }
+  @container (max-width: 900px) {
+    .cafe-top { grid-template-columns: minmax(0,1fr) minmax(240px,280px); }
+    .cafe-top .cafe-stats { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(110px,1fr)); }
+  }
+  @container (max-width: 600px) {
+    .cafe-top { grid-template-columns: minmax(0,1fr); }
+    .cafe-top .cafe-stats { grid-column: auto; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  }
+  .cafe-stats-row { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0,1fr)); }
+  @container (max-width: 600px) { .cafe-stats-row { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+  .cafe-stat { padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: break-word; }
+
+  /* The chalkboard: "Up next", in a wooden frame. */
+  .cafe-board { position: relative; border-radius: 14px; padding: 16px 20px 14px; color: #f3efe6; background: radial-gradient(ellipse at 25% 0%, rgba(255,255,255,.08), transparent 60%), linear-gradient(160deg, #2f3b34, #222a25); border: 7px solid #6b4a2e; box-shadow: 0 14px 30px -14px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,255,255,.06); }
+  .cafe-board-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 13px; }
+  .cafe-board-row:hover .cafe-board-title { text-decoration: underline; text-underline-offset: 3px; }
+  .cafe-board-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cafe-board-leader { flex: 1; min-width: 16px; border-bottom: 1.5px dotted rgba(243,239,230,.32); transform: translateY(-4px); }
+  .cafe-board-sub { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; opacity: .6; margin: 10px 0 2px; padding-top: 8px; border-top: 1px dashed rgba(243,239,230,.22); }
+  .cafe-chalk-link { background: none; border: none; color: rgba(243,239,230,.75); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+  .cafe-chalk-link:hover { color: #f3efe6; text-decoration: underline; text-underline-offset: 3px; }
+  .cafe-chalk-tick { width: 15px; height: 15px; border-radius: 99px; border: 1.6px solid rgba(243,239,230,.6); background: none; cursor: pointer; flex-shrink: 0; align-self: center; padding: 0; transition: background 120ms var(--ease), border-color 120ms var(--ease); }
+  .cafe-chalk-tick:hover { border-color: #f3efe6; background: rgba(243,239,230,.18); }
+
+  /* Library cards: a coloured book spine down the left, a date stamp. */
+  .cafe-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: var(--r-xl) 0 0 var(--r-xl); }
+  .cafe-spine::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: repeating-linear-gradient(180deg, rgba(255,255,255,.28) 0 1px, transparent 1px 12px); }
+  .cafe-stamp { font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; border: 1.5px solid currentColor; border-radius: 5px; padding: 2px 6px; transform: rotate(-3deg); white-space: nowrap; }
+  .card.cafe-taskcard { position: relative; overflow: hidden; padding: 11px 12px 11px 20px; border-radius: var(--r-lg); transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+  .card.cafe-taskcard:hover { transform: translateY(-1px); }
+  .card.cafe-taskcard .cafe-spine { border-radius: var(--r-lg) 0 0 var(--r-lg); }
+  .card.cafe-taskcard.done { opacity: .78; }
+
+  /* Prayer times as tiles, the next one marked. */
+  .cafe-prayer { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 6px; border-radius: var(--r-md); background: var(--fill); border: 1px solid var(--s3); }
+  .cafe-prayer.next { background: var(--accent-15); border-color: var(--accent); }
+  .cafe-prayer.next .cafe-prayer-time { color: var(--accent); }
+
+  /* Ambience sheet */
+  .cafe-tile { position: relative; aspect-ratio: 16/10; border-radius: 10px; cursor: pointer; overflow: hidden; border: 2px solid transparent; background-size: cover; background-position: center; transition: border-color 120ms var(--ease), transform 140ms var(--ease); }
+  .cafe-tile:hover { transform: translateY(-1px); }
+  .cafe-tile[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+  .cafe-tile-label { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 8px 6px; font-size: 11px; font-weight: 600; color: #fff7ec; text-align: left; background: linear-gradient(transparent, rgba(0,0,0,.6)); }
+  .cafe-chip { background: var(--fill); border: 1px solid var(--s3); border-radius: var(--r-pill); padding: 4px 10px; font-size: 11.5px; color: var(--f1); cursor: pointer; font-family: 'Manrope', sans-serif; }
+  .cafe-chip:hover { background: var(--fill-hover); color: var(--f0); }
+  .cafe-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .cafe-styles button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px; border-radius: var(--r-md); border: 1.5px solid var(--s3); background: var(--fill); color: var(--f1); font-family: 'Manrope', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .cafe-styles button[aria-pressed="true"] { border-color: var(--accent); color: var(--f0); box-shadow: 0 0 0 3px var(--accent-ring); }
+  .cafe-range { width: 100%; accent-color: var(--accent); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cafe-cup .steam { animation: none; opacity: .7; }
+    .card.cafe-taskcard:hover { transform: none; }
+  }
 </style>
 </head>
 
@@ -971,6 +1181,13 @@ function applyBackground(pref) {
 
 const THEMES = [
   {
+    id: 'cafe',
+    name: 'Study Café',
+    desc: 'Espresso · paper cards',
+    bg: 'linear-gradient(160deg,#3a2418,#1e130d 60%,#140c08)', card: '#fdf9f1', border: '#e2d0b2',
+    accent: '#d4a373', text: '#33241a', sub: '#7a5f46',
+  },
+  {
     id: 'night',
     name: "Warrior's Night",
     desc: 'Dark ink · warm amber',
@@ -1013,6 +1230,387 @@ const BG_PRESETS = {
     { url: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1920&q=80', thumb: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=240&q=60', label: 'Highlands' },
   ],
 };
+
+/* ------------------------------------------------------------------
+   STUDY CAFÉ  ─ brought across from Folio
+   ------------------------------------------------------------------
+   A painted scene behind every page, a greeting-style serif header, and
+   cards in one of three styles (Paper, Frosted, Espresso). Folio's
+   built-in scenes are pure CSS, so they work offline and never depend
+   on someone else's image URL; your own photo (Unsplash, or a pasted
+   link) is the exception.
+
+   Device-local, like the theme and the glass slider: the scene suits the
+   room and the screen you are sitting at, and a slider drag is not worth
+   a round-trip to D1. The one synced part is your name in the greeting,
+   which lives in admin with the other low-edit settings.
+
+   Each section can have its own scene; until it does it uses the shared
+   one. Prefs live in a small store outside React (like the Beats engine)
+   so a slider drag repaints the scene and the sheet, not the whole app.
+------------------------------------------------------------------- */
+const CAFE_KEY = 'madinah_cafe_v1';
+const CAFE_SCENES = [
+  { id:'espresso', name:'Espresso bar', css:'radial-gradient(ellipse at 20% 12%,rgba(255,196,120,.38),transparent 45%),radial-gradient(ellipse at 85% 85%,rgba(180,90,40,.35),transparent 50%),repeating-linear-gradient(90deg,rgba(255,255,255,.025) 0 2px,transparent 2px 22px),linear-gradient(160deg,#3a2418,#1e130d 60%,#140c08)' },
+  { id:'library',  name:'Old library',  css:'radial-gradient(ellipse at 50% -5%,rgba(255,200,120,.34),transparent 55%),radial-gradient(ellipse at center,transparent 35%,rgba(0,0,0,.6)),repeating-linear-gradient(180deg,rgba(18,9,4,.65) 0 12px,transparent 12px 86px,rgba(18,9,4,.92) 86px 96px),repeating-linear-gradient(90deg,#6b2d24 0 14px,#2f4a3a 14px 26px,#8a6a3b 26px 34px,#3b2a4a 34px 48px,#5a1f1a 48px 58px,#2a3d52 58px 72px,#7a5230 72px 80px)' },
+  { id:'latte',    name:'Morning latte',css:'radial-gradient(circle at 75% 22%,rgba(255,240,215,.55),transparent 40%),radial-gradient(circle at 15% 88%,rgba(120,72,40,.5),transparent 45%),linear-gradient(140deg,#c49a6c,#956541 55%,#6a462c)' },
+  { id:'rain',     name:'Rainy window', css:'radial-gradient(circle at 20% 30%,rgba(255,214,150,.24) 0 6%,transparent 7%),radial-gradient(circle at 70% 18%,rgba(255,190,120,.2) 0 4%,transparent 5%),radial-gradient(circle at 55% 72%,rgba(170,200,255,.16) 0 5%,transparent 6%),radial-gradient(circle at 86% 58%,rgba(255,220,170,.15) 0 8%,transparent 9%),repeating-linear-gradient(100deg,rgba(255,255,255,.04) 0 1px,transparent 1px 9px),linear-gradient(175deg,#2c3a4a,#1c2531 55%,#141a22)' },
+  { id:'matcha',   name:'Matcha corner',css:'radial-gradient(ellipse at 80% 8%,rgba(240,235,200,.38),transparent 45%),radial-gradient(ellipse at 10% 100%,rgba(30,40,25,.5),transparent 55%),linear-gradient(150deg,#7d9268,#55684a 50%,#36432f)' },
+  { id:'night',    name:'Late-night desk', css:'radial-gradient(circle at 18% 10%,rgba(255,184,92,.48),transparent 38%),radial-gradient(ellipse at 50% 120%,rgba(90,60,30,.5),transparent 60%),linear-gradient(170deg,#1b2033,#121524 60%,#0b0d16)' },
+];
+const CAFE_CARD_STYLES = [
+  { id:'paper',    name:'Paper',    swatch:'linear-gradient(180deg,#fdf9f1,#f0e2c8)' },
+  { id:'frosted',  name:'Frosted',  swatch:'linear-gradient(160deg,rgba(255,245,230,.4),rgba(90,60,35,.35)),linear-gradient(140deg,#c49a6c,#6a462c)' },
+  { id:'espresso', name:'Espresso', swatch:'linear-gradient(160deg,#3a2a1f,#1f160f)' },
+];
+const CAFE_PHOTO_IDEAS = ['cozy cafe', 'library', 'rainy window', 'coffee shop', 'reading nook', 'mosque courtyard'];
+const CAFE_SECTION_LABELS = { today:'Today', habits:'Habits', tasks:'Tasks', matrix:'Matrix', admin:'Admin', focus:'Focus', beats:'Beats', goals:'Goals', shorts:'Motivation' };
+/* The header each page gets while the café is on. Motivation is a
+   full-screen player and keeps the whole screen. */
+const CAFE_HEROES = {
+  today:  { title:'Today',      sub:'Your day at a glance — one cup at a time.' },
+  habits: { title:'Habits',     sub:'Small rituals, kept warm every day.' },
+  tasks:  { title:'Tasks',      sub:"What's on the counter, and what's next." },
+  matrix: { title:'Priorities', sub:'Sort the orders — urgent, important, or neither.' },
+  admin:  { title:'Admin',      sub:'The back office: setup, alerts and the look of the place.' },
+  focus:  { title:'Focus',      sub:'Pull up a chair and settle in.' },
+  beats:  { title:'Beats',      sub:'Headphones on — the room fades out.' },
+  goals:  { title:'Goals',      sub:'Where all of this is heading.' },
+};
+
+const cafeSceneOf = (v) => {
+  if (!v || typeof v !== 'object') return null;
+  if (v.type === 'preset' && CAFE_SCENES.some(x => x.id === v.id)) return { type:'preset', id:v.id };
+  if (v.type === 'image' && typeof v.url === 'string' && /^https:\/\//i.test(v.url)) {
+    const a = v.attribution && typeof v.attribution === 'object' ? v.attribution : null;
+    return { type:'image', url:v.url, source:v.source === 'unsplash' ? 'unsplash' : 'url',
+             attribution: a ? { name:String(a.name || ''), profileUrl:String(a.profileUrl || '') } : null };
+  }
+  return null;
+};
+const cafeAmbOf = (v = {}, base = { scene:{ type:'preset', id:'espresso' }, dim:0, blur:0 }) => ({
+  scene: 'scene' in v ? cafeSceneOf(v.scene) : base.scene,
+  dim:   Math.round(Math.min(85, Math.max(0, Number(v.dim ?? base.dim) || 0))),
+  blur:  Math.round(Math.min(16, Math.max(0, Number(v.blur ?? base.blur) || 0))),
+});
+const sanitiseCafe = (v = {}) => {
+  const scenes = {};
+  for (const [k, a] of Object.entries(v?.scenes || {})) {
+    if (VALID_VIEWS.includes(k) && a && typeof a === 'object') scenes[k] = cafeAmbOf(a);
+  }
+  return {
+    ...cafeAmbOf(v || {}),
+    style: CAFE_CARD_STYLES.some(x => x.id === v?.style) ? v.style : 'paper',
+    scenes,
+  };
+};
+/* A scene as a CSS background: a preset's gradients, or a photo. The URL
+   is JSON-quoted so nothing in it can close the url() early. */
+const cafeSceneCss = (scene) => {
+  if (scene?.type === 'preset') return CAFE_SCENES.find(x => x.id === scene.id)?.css || null;
+  if (scene?.type === 'image' && scene.url) return `url(${JSON.stringify(scene.url)})`;
+  return null;
+};
+const cafeAmbFor = (cafe, section) => cafe.scenes?.[section] || { scene:cafe.scene, dim:cafe.dim, blur:cafe.blur };
+
+const CafeStore = (() => {
+  let cfg;
+  try { cfg = sanitiseCafe(JSON.parse(localStorage.getItem(CAFE_KEY) || '{}') || {}); }
+  catch { cfg = sanitiseCafe(); }
+  const subs = new Set();
+  return {
+    get: () => cfg,
+    set(patch) {
+      cfg = sanitiseCafe(typeof patch === 'function' ? patch(cfg) : { ...cfg, ...patch });
+      try { localStorage.setItem(CAFE_KEY, JSON.stringify(cfg)); } catch {}
+      document.documentElement.setAttribute('data-cafe-style', cfg.style);
+      subs.forEach(fn => fn(cfg));
+    },
+    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+  };
+})();
+function useCafe() {
+  const [c, setC] = useState(CafeStore.get);
+  useEffect(() => CafeStore.subscribe(setC), []);
+  return c;
+}
+
+/* What the café pages read: is there a scene behind them, and how to open
+   the Ambience sheet. null whenever the café theme is off. */
+const CafeCtx = React.createContext(null);
+
+/* Paints the section's scene behind the page and owns the Ambience sheet.
+   `children` is the whole app; it is passed through untouched, so a slider
+   drag re-renders this and the sheet, never the pages. */
+function CafeFrame({ section, children }) {
+  const cafe = useCafe();
+  const amb  = cafeAmbFor(cafe, section);
+  const css  = cafeSceneCss(amb.scene);
+  const [open, setOpen] = useState(false);
+  const ctx = useMemo(() => ({ onScene: !!css, openAmbience: () => setOpen(true), section }), [!!css, section]);
+  return (
+    <CafeCtx.Provider value={ctx}>
+      <div aria-hidden="true" className="cafe-scene" data-testid="cafe-scene"
+        style={{ inset: amb.blur ? -amb.blur * 2 : 0, background: css ? undefined : 'var(--s0)',
+                 backgroundImage: css || undefined, filter: amb.blur ? `blur(${amb.blur}px)` : 'none' }}/>
+      {css && amb.dim > 0 && <div aria-hidden="true" className="cafe-scene" style={{ inset: 0, background: `rgba(18,12,8,${amb.dim / 100})` }}/>}
+      {children}
+      {amb.scene?.source === 'unsplash' && amb.scene.attribution?.name && <UnsplashCredit attribution={amb.scene.attribution}/>}
+      {open && <AmbienceSheet section={section} onClose={() => setOpen(false)}/>}
+    </CafeCtx.Provider>
+  );
+}
+
+const CAFE_CUP = (
+  <svg className="cafe-cup" viewBox="0 0 32 32" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path className="steam s1" d="M11 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path className="steam s2" d="M15.5 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path className="steam s3" d="M20 9c-1.2-1.4 1.2-2.6 0-4"/>
+    <path d="M6 13h18v6a7 7 0 0 1-7 7h-4a7 7 0 0 1-7-7z"/>
+    <path d="M24 15h1.5a3 3 0 0 1 0 6H23"/>
+  </svg>
+);
+
+/* Page header in the café's style: greeting line, big serif title,
+   subtitle, actions on the right. Light when it sits on a scene. */
+function CafeHero({ eyebrow, title, subtitle, actions }) {
+  const ctx = React.useContext(CafeCtx);
+  return (
+    <div data-testid="cafe-hero"
+      className={`flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4 pt-7 ${ctx?.onScene ? 'cafe-on-scene' : ''}`}>
+      <div className="min-w-0">
+        {eyebrow && <div className="flex items-center flex-wrap gap-1.5 text-[12.5px] font-semibold opacity-90 mb-1">{eyebrow}</div>}
+        <h1 className="font-display text-[28px] sm:text-[36px] font-semibold leading-[1.1] break-words">{title}</h1>
+        {subtitle && <div className="text-[13px] opacity-80 mt-1.5">{subtitle}</div>}
+      </div>
+      {actions && <div className="flex gap-2 shrink-0 flex-wrap">{actions}</div>}
+    </div>
+  );
+}
+
+/* "☕ Good afternoon, <name> ✎". The name is edited in place and synced. */
+function GreetingEyebrow({ state, setState }) {
+  const [editing, setEditing] = useState(false);
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const name = state.admin?.displayName || '';
+  const save = (v) => {
+    const next = v.trim().slice(0, 40);
+    if (next !== name) setState(s => ({ ...s, admin: { ...s.admin, displayName: next } }));
+    setEditing(false);
+  };
+  return (
+    <>
+      {CAFE_CUP}
+      <span data-testid="cafe-greeting">{greeting}{editing ? ',' : name ? `, ${name}` : ''}</span>
+      {editing ? (
+        <input autoFocus defaultValue={name} maxLength={40} placeholder="Your name" aria-label="Your name"
+          className="cafe-name-input"
+          onBlur={e => save(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter') e.currentTarget.blur();
+            if (e.key === 'Escape') { e.currentTarget.value = name; e.currentTarget.blur(); }
+          }}/>
+      ) : (
+        <button type="button" className="cafe-name-btn" onClick={() => setEditing(true)}
+          aria-label={name ? 'Change your name' : 'Add your name'} title={name ? 'Change your name' : 'Add your name'}>
+          {name
+            ? <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            : '+ Add your name'}
+        </button>
+      )}
+    </>
+  );
+}
+
+function AmbienceButton() {
+  const ctx = React.useContext(CafeCtx);
+  if (!ctx) return null;
+  return (
+    <button type="button" onClick={ctx.openAmbience}
+      className={ctx.onScene ? 'cafe-glass-btn' : 'btn-ghost text-sm flex items-center gap-1.5'}>
+      <I.sliders className="w-3.5 h-3.5"/>
+      Ambience
+    </button>
+  );
+}
+
+/* Small uppercase shelf label ("On the counter"), light on a scene. */
+function ShelfLabel({ children, action }) {
+  const ctx = React.useContext(CafeCtx);
+  return (
+    <div className={`flex items-baseline justify-between gap-2 mb-2.5 ${ctx?.onScene ? 'cafe-on-scene' : ''}`}>
+      <span className="text-[10.5px] font-bold tracking-[.09em] uppercase opacity-90">{children}</span>
+      {action}
+    </div>
+  );
+}
+
+/* Library-card date stamp for anything due. Colours come from tokens so
+   the stamp reads on paper and on espresso alike. */
+const cafeDueStamp = (due, done) => {
+  if (done) return { text:'Done', color:'var(--stamp-done)' };
+  if (!due) return null;
+  const today = todayKey();
+  if (due === today) return { text:'Due today', color:'var(--stamp-warn)' };
+  const days = Math.round((parseKey(due) - parseKey(today)) / 86400000);
+  if (days < 0) return { text:`${-days}d overdue`, color:'var(--stamp-over)' };
+  return { text: days === 1 ? 'Tomorrow' : `${days}d left`, color: days < 3 ? 'var(--stamp-warn)' : 'var(--f2)' };
+};
+
+const CAFE_AMB_LABEL = 'text-[10.5px] font-bold tracking-[.06em] uppercase text-bone-400 mb-2';
+
+function AmbienceSheet({ section, onClose }) {
+  const cafe  = useCafe();
+  const amb   = cafeAmbFor(cafe, section);
+  const own   = !!cafe.scenes?.[section];
+  const label = CAFE_SECTION_LABELS[section] || 'This page';
+  const css   = cafeSceneCss(amb.scene);
+  const [url, setUrl]             = useState('');
+  const [query, setQuery]         = useState('');
+  const [results, setResults]     = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [msg, setMsg]             = useState(null);
+
+  /* Edits go to this section's own scene if it has one, otherwise to the
+     shared scene every other section is using. */
+  const setAmb = (patch) => CafeStore.set(c => own
+    ? { ...c, scenes: { ...c.scenes, [section]: { ...cafeAmbFor(c, section), ...patch } } }
+    : { ...c, ...patch });
+  const giveOwn  = () => CafeStore.set(c => ({ ...c, scenes: { ...c.scenes, [section]: cafeAmbFor(c, section) } }));
+  const useShared = () => CafeStore.set(c => { const scenes = { ...c.scenes }; delete scenes[section]; return { ...c, scenes }; });
+
+  const pickPhoto = (scene) => setAmb({ scene, dim: Math.max(amb.dim, 30) });
+  const applyUrl = () => {
+    const u = url.trim();
+    if (!/^https:\/\//i.test(u)) { setMsg('Use an https:// image link.'); return; }
+    setMsg(null);
+    pickPhoto({ type:'image', url:u, source:'url', attribution:null });
+  };
+  const runSearch = async (q) => {
+    const term = (q ?? query).trim();
+    if (!term) return;
+    setQuery(term);
+    if (!Sync.configured()) { setMsg('Set up sync first — the Unsplash proxy uses the same token. Pasting a link still works.'); return; }
+    setSearching(true); setMsg(null);
+    try {
+      const r = await fetch(`/api/unsplash?q=${encodeURIComponent(term)}`, { headers: { Authorization: `Bearer ${Sync.getToken()}` } });
+      const data = await r.json();
+      if (data.error === 'not_configured') { setResults([]); setMsg('Add UNSPLASH_ACCESS_KEY to enable search — pasting a link still works.'); }
+      else if (data.error) { setResults([]); setMsg('Search failed — try again.'); }
+      else { setResults(data.results || []); if (!data.results?.length) setMsg('No results.'); }
+    } catch { setMsg('Search failed — check your connection.'); }
+    setSearching(false);
+  };
+  const pickResult = (r) => {
+    pickPhoto({ type:'image', url:r.fullUrl, source:'unsplash', attribution:r.photographer });
+    /* Unsplash's guidelines ask for a ping when a photo is used */
+    if (r.downloadLocation && Sync.configured()) {
+      fetch('/api/unsplash', {
+        method:'POST',
+        headers:{ Authorization:`Bearer ${Sync.getToken()}`, 'Content-Type':'application/json' },
+        body: JSON.stringify({ downloadLocation: r.downloadLocation }),
+      }).catch(() => {});
+    }
+  };
+
+  return (
+    <Modal onClose={onClose} title={`Ambience · ${label}`}>
+      <div className="text-xs text-bone-400 -mt-2">
+        {own ? `${label} has its own scene.` : 'One scene for every section — or give this one its own.'}
+      </div>
+
+      <div>
+        <div className={CAFE_AMB_LABEL}>Scene</div>
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Scene">
+          {CAFE_SCENES.map(sc => (
+            <button key={sc.id} type="button" className="cafe-tile"
+              aria-pressed={amb.scene?.type === 'preset' && amb.scene.id === sc.id}
+              onClick={() => setAmb({ scene:{ type:'preset', id:sc.id } })}
+              style={{ backgroundImage: sc.css }}>
+              <span className="cafe-tile-label">{sc.name}</span>
+            </button>
+          ))}
+          {amb.scene?.type === 'image' && (
+            <button type="button" className="cafe-tile" aria-pressed="true" style={{ backgroundImage: css }}>
+              <span className="cafe-tile-label">Your photo</span>
+            </button>
+          )}
+          <button type="button" className="cafe-tile" aria-pressed={!amb.scene} onClick={() => setAmb({ scene:null })}
+            style={{ background:'var(--fill)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:11.5, fontWeight:600, color:'var(--f2)' }}>
+            No scene
+          </button>
+        </div>
+        <div className="flex gap-1.5 flex-wrap mt-2.5">
+          {own
+            ? <button type="button" className="cafe-chip" onClick={useShared}>Use the shared scene instead</button>
+            : <button type="button" className="cafe-chip" onClick={giveOwn}>Give {label} its own scene</button>}
+        </div>
+      </div>
+
+      <div>
+        <div className={CAFE_AMB_LABEL}>Your own photo</div>
+        <form onSubmit={e => { e.preventDefault(); runSearch(); }} className="flex gap-2 mb-2">
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search Unsplash…"
+            className="flex-1 min-w-0 bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-sm text-bone-100"/>
+          <button type="submit" className="btn-ghost text-sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button>
+        </form>
+        <div className="flex flex-wrap gap-1.5 mb-2">
+          {CAFE_PHOTO_IDEAS.map(q => <button key={q} type="button" className="cafe-chip" onClick={() => runSearch(q)}>{q}</button>)}
+        </div>
+        {results.length > 0 && (
+          <div className="grid grid-cols-3 gap-2 max-h-56 overflow-y-auto scrollbar mb-2">
+            {results.map(r => (
+              <button key={r.id} type="button" title={r.photographer?.name} onClick={() => pickResult(r)}
+                className="cafe-tile" aria-pressed={amb.scene?.url === r.fullUrl}
+                style={{ backgroundImage: `url(${JSON.stringify(r.thumbUrl || r.fullUrl)})` }}/>
+            ))}
+          </div>
+        )}
+        <div className="flex gap-2">
+          <input value={url} onChange={e => setUrl(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') applyUrl(); }}
+            placeholder="…or paste an image link (https://)"
+            className="flex-1 min-w-0 bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-sm text-bone-100"/>
+          <button type="button" className="btn-primary text-sm" onClick={applyUrl}>Apply</button>
+        </div>
+        {msg && <div className="text-xs text-bone-400 mt-2">{msg}</div>}
+      </div>
+
+      {css && (
+        <div>
+          <div className={CAFE_AMB_LABEL}>Mood</div>
+          <label className="block mb-3">
+            <div className="flex justify-between text-[12.5px] text-bone-300 mb-1"><span>Dim the lights</span><span>{amb.dim}%</span></div>
+            <input type="range" min="0" max="85" value={amb.dim} className="cafe-range" aria-label="Dim the lights"
+              onChange={e => setAmb({ dim: +e.target.value })}/>
+          </label>
+          <label className="block">
+            <div className="flex justify-between text-[12.5px] text-bone-300 mb-1"><span>Soft focus</span><span>{amb.blur}px</span></div>
+            <input type="range" min="0" max="16" value={amb.blur} className="cafe-range" aria-label="Soft focus"
+              onChange={e => setAmb({ blur: +e.target.value })}/>
+          </label>
+        </div>
+      )}
+
+      <div>
+        <div className={CAFE_AMB_LABEL}>Cards · every section</div>
+        <div className="cafe-styles" role="group" aria-label="Card style">
+          {CAFE_CARD_STYLES.map(st => (
+            <button key={st.id} type="button" aria-pressed={cafe.style === st.id} onClick={() => CafeStore.set({ style: st.id })}>
+              <span style={{ width:'100%', height:34, borderRadius:8, background:st.swatch, border:'1px solid var(--s3)' }}/>
+              {st.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="flex justify-between gap-2 pt-1">
+        <button type="button" className="btn-ghost text-sm" onClick={() => CafeStore.set(c => ({ ...sanitiseCafe(), style: c.style }))}>Reset scenes</button>
+        <button type="button" className="btn-primary text-sm" onClick={onClose}>Done</button>
+      </div>
+    </Modal>
+  );
+}
 
 /* ------------------------------------------------------------------
    DATE HELPERS
@@ -3971,12 +4569,12 @@ function App() {
   const [loaded, setLoaded] = useState(false);
   const [syncStatus, setSyncStatus] = useState('idle'); /* idle | saving | synced | offline | unauth | local */
   const [setupOpen, setSetupOpen]   = useState(false);
-  const [theme, setTheme] = useState(() => { try { return localStorage.getItem(THEME_KEY) || 'night'; } catch { return 'night'; } });
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem(THEME_KEY) || 'cafe'; } catch { return 'cafe'; } });
   const [background, setBackground] = useState(() => BackgroundPref.get());
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    const themeColors = { night: '#0a0a0b', cyberpunk: '#05000f', ghibli: '#060b08' };
+    const themeColors = { cafe: '#16100c', night: '#0a0a0b', cyberpunk: '#05000f', ghibli: '#060b08' };
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColors[theme] || '#0a0a0b');
     try { localStorage.setItem(THEME_KEY, theme); } catch {}
   }, [theme]);
@@ -4417,12 +5015,18 @@ function App() {
     return Cache.isDirty() ? pushRef.current?.() : pullRef.current?.();
   };
 
-  return (
+  const cafeOn = theme === 'cafe';
+  const hero = cafeOn ? CAFE_HEROES[state.ui.view] : null;
+  const app = (
     <div className="min-h-screen">
       <Header state={state} setState={setState} setView={setView} setDate={setDate}
         syncStatus={syncStatus} onConfigureSync={()=>setSetupOpen(true)} onSyncNow={syncNow} pomo={pomo} />
       <main className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pb-24">
-        {state.ui.view === 'today'  && <TodayView state={state} setState={setState} />}
+        {hero && (
+          <CafeHero eyebrow={<GreetingEyebrow state={state} setState={setState}/>}
+            title={hero.title} subtitle={hero.sub} actions={<AmbienceButton/>}/>
+        )}
+        {state.ui.view === 'today'  && <TodayView state={state} setState={setState} pomo={pomo} setView={setView} />}
         {state.ui.view === 'habits' && <HabitsView state={state} setState={setState} />}
         {state.ui.view === 'tasks'  && <TasksView state={state} setState={setState} />}
         {state.ui.view === 'matrix' && <MatrixView state={state} setState={setState} />}
@@ -4439,9 +5043,12 @@ function App() {
         MADINAH · COMMAND DECK · v1.1 · {Sync.configured() ? 'cloudflare d1' : 'local only'}
       </footer>
       {setupOpen && <TokenSetupModal current={Sync.getToken()} onClose={()=>setSetupOpen(false)} onSubmit={connectWithToken}/>}
-      {background?.source === 'unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
+      {!cafeOn && background?.source === 'unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
     </div>
   );
+  /* The café paints its scene behind the whole app; every other theme
+     keeps the background photo, if one is set. */
+  return cafeOn ? <CafeFrame section={state.ui.view}>{app}</CafeFrame> : app;
 }
 
 /* ------------------------------------------------------------------
@@ -5005,8 +5612,8 @@ function WisdomCard({ kind, item }) {
   }[kind];
 
   return (
-    <div className="rounded-2xl p-5 flex flex-col gap-3"
-      style={{ background:`${cfg.color}0a`, border:`1px solid ${cfg.color}22`, minHeight:200 }}>
+    <div className="card-soft rounded-2xl p-5 flex flex-col gap-3"
+      style={{ background:`linear-gradient(${cfg.color}0a, ${cfg.color}0a), var(--s12)`, border:`1px solid ${cfg.color}22`, minHeight:200 }}>
       <div className="text-[9px] font-mono tracking-[0.2em] uppercase" style={{ color:`${cfg.color}aa` }}>
         {cfg.label}
       </div>
@@ -5058,7 +5665,122 @@ function DailyWisdom() {
   );
 }
 
-function TodayView({ state, setState }) {
+/* ------------------------------------------------------------------
+   CAFÉ TODAY  ─ Folio's top row: stat cards · the "Up next" chalkboard
+   · the focus timer. Only while the café is on; the calendar, tasks and
+   habits carry on below it exactly as before.
+------------------------------------------------------------------- */
+const fmtFocus = (mins) => mins >= 60 ? `${Math.floor(mins / 60)}h${mins % 60 ? ` ${mins % 60}m` : ''}` : `${mins}m`;
+const CAFE_PLAY  = <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>;
+const CAFE_PAUSE = <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.6"/><rect x="14" y="4.5" width="4" height="15" rx="1.6"/></svg>;
+
+function CafeTodayTop({ state, setState, pomo, setView }) {
+  const today = todayKey(), now = new Date(), dow = now.getDay();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const habits = state.habits.filter(h => h.days.includes(dow));
+  const log = state.logs[today] || {};
+  const due = state.tasks.filter(t => !t.done && t.due && t.due <= today)
+    .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
+  const focused = (state.pomodoroLogs || []).filter(l => l.date === today).reduce((a, l) => a + (Number(l.mins) || 0), 0);
+  /* What is still to come today — a block that has finished is history. */
+  const blocks = resolveBlocks(state).filter(b => blockOnDay(b, today, dow) && b.end > nowMin && !b.done)
+    .sort((a, b) => a.start - b.start).slice(0, 4);
+  const stats = [
+    { n: `${habits.filter(h => log[h.id]).length}/${habits.length}`, label: 'Habits ticked' },
+    { n: due.length, label: due.length === 1 ? 'Task due' : 'Tasks due' },
+    { n: fmtFocus(focused), label: 'Focused today' },
+  ];
+  return (
+    <div className="cafe-wrap col-span-12">
+      <div className="cafe-top" data-testid="cafe-today">
+        <div className="cafe-stats">
+          {stats.map(st => (
+            <div key={st.label} className="card cafe-stat">
+              <span className="font-display text-[22px] font-semibold leading-[1.1] text-bone-100">{st.n}</span>
+              <span className="text-[10.5px] font-bold tracking-[.07em] uppercase text-bone-400">{st.label}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="cafe-board" data-testid="cafe-board">
+          <div className="flex items-baseline justify-between gap-2 mb-1.5">
+            <div className="font-display text-lg font-semibold">Up next</div>
+            <div className="text-[10px] tracking-[.14em] uppercase opacity-60">Today's menu</div>
+          </div>
+          {!blocks.length && !due.length && (
+            <div className="text-[13px] opacity-75 py-2 flex items-center gap-1.5">All clear — enjoy your coffee {CAFE_CUP}</div>
+          )}
+          {blocks.length > 0 && <>
+            {due.length > 0 && <div className="cafe-board-sub !mt-1 !pt-0 !border-0">On the calendar</div>}
+            {blocks.map(b => (
+              <div key={`${b.id}-${b.start}`} className="cafe-board-row" style={{ cursor: 'default' }}>
+                <span className="w-1.5 h-1.5 rounded-full shrink-0 self-center" style={{ background: pillarByIdFromState(b.pillar, state)?.color || '#f3cf7a' }}/>
+                <span className="cafe-board-title">{b.title}</span>
+                <span className="cafe-board-leader"/>
+                <span className="shrink-0 text-xs font-mono" style={{ color: b.start <= nowMin ? '#9fd08e' : '#f3cf7a' }}>
+                  {b.start <= nowMin ? 'Now' : toHM(b.start)}
+                </span>
+              </div>
+            ))}
+          </>}
+          {due.length > 0 && <>
+            {blocks.length > 0 && <div className="cafe-board-sub">To do</div>}
+            {due.slice(0, 5).map(t => (
+              <div key={t.id} className="cafe-board-row" onClick={() => setView('tasks')} title="Open tasks">
+                <button type="button" className="cafe-chalk-tick" aria-label={`Mark "${t.title}" done`}
+                  onClick={e => { e.stopPropagation(); setState(s => completeTask(s, t.id)); }}/>
+                <span className="cafe-board-title">{t.title}</span>
+                <span className="cafe-board-leader"/>
+                <span className="shrink-0 text-xs" style={{ color: t.due < today ? '#f4a28c' : 'rgba(243,239,230,.8)' }}>
+                  {t.due < today ? 'Overdue' : 'Today'}
+                </span>
+              </div>
+            ))}
+            {due.length > 5 && <div className="text-[11px] opacity-60 pt-1">+{due.length - 5} more</div>}
+          </>}
+          <div className="flex gap-4 mt-2.5">
+            <button type="button" className="cafe-chalk-link" onClick={() => setView('tasks')}>All tasks →</button>
+            <button type="button" className="cafe-chalk-link" onClick={() => setView('habits')}>Habits →</button>
+          </div>
+        </div>
+
+        <CafeTimerCard pomo={pomo} focused={focused} setView={setView}/>
+      </div>
+    </div>
+  );
+}
+
+/* The Pomodoro, as a card on Today. Drives the same engine as the Focus
+   tab — starting it here is starting it there. */
+function CafeTimerCard({ pomo, focused, setView }) {
+  const { session, cfg, start, pause } = pomo;
+  const { secsLeft } = useCountdown(session, cfg);
+  const phase = PHASES[session.phase];
+  return (
+    <div className="card p-4 flex flex-col gap-2.5" data-testid="cafe-timer">
+      <div className="flex items-center gap-2">
+        <I.timer className="w-4 h-4 text-strategy"/>
+        <div className="font-display text-[17px] font-semibold text-bone-100">Focus timer</div>
+      </div>
+      <div className="text-xs text-bone-400 -mt-1.5">{focused ? `${fmtFocus(focused)} focused today` : 'No focus time yet today'}</div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-mono text-[34px] font-semibold leading-none text-bone-100">{fmtClock(secsLeft)}</span>
+        <span className="text-[10.5px] font-bold tracking-[.07em] uppercase text-bone-400">{phase.label}</span>
+      </div>
+      {targetLabel(session.target) && <div className="text-xs text-bone-300 truncate">{targetLabel(session.target)}</div>}
+      <div className="flex gap-2 mt-auto">
+        <button type="button" onClick={session.running ? pause : start}
+          className="btn-primary text-sm flex-1 flex items-center justify-center gap-2">
+          {session.running ? <>{CAFE_PAUSE} Pause</> : <>{CAFE_PLAY} Start {Math.round(effectiveMins(cfg, session))}m {phase.id === 'work' ? 'focus' : 'break'}</>}
+        </button>
+        <button type="button" onClick={() => setView('focus')} className="btn-ghost text-sm">Open</button>
+      </div>
+    </div>
+  );
+}
+
+function TodayView({ state, setState, pomo, setView }) {
+  const cafe = React.useContext(CafeCtx);
   const sel = parseKey(state.ui.selectedDate);
   const dow = sel.getDay();
   const dKey = state.ui.selectedDate;
@@ -5103,6 +5825,7 @@ function TodayView({ state, setState }) {
 
   return (
     <div className="grid grid-cols-12 gap-4 lg:gap-6 pt-6 fadeUp">
+      {cafe && pomo && <CafeTodayTop state={state} setState={setState} pomo={pomo} setView={setView}/>}
       {/* Calendar — day, week or month */}
       <section className={wide ? 'col-span-12' : 'col-span-12 lg:col-span-6'}>
         <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
@@ -5173,7 +5896,7 @@ function TodayView({ state, setState }) {
 
 function SectionHeading({ kicker, title, sub, className = 'mb-3' }) {
   return (
-    <div className={className}>
+    <div className={`section-heading ${className}`}>
       <div className="text-[10px] font-mono tracking-[0.18em] text-strategy mb-1">{kicker}</div>
       <h2 className="font-display text-2xl sm:text-3xl text-bone-100 leading-tight">{title}</h2>
       {sub && <div className="text-xs text-bone-400 mt-0.5">{sub}</div>}
@@ -6515,7 +7238,7 @@ function QuickAddTask({ state, setState, defaultDate, defaultQuadrant='plan', de
 ------------------------------------------------------------------- */
 /* `subtasks` turns on the checklist dropdown. Only Tasks and the Matrix
    ask for it — Today's rows stay a single line. */
-function TaskRow({ t, state, setState, compact, draggable, onDragStart, dayKey, subtasks: withSubtasks }) {
+function TaskRow({ t, state, setState, compact, draggable, onDragStart, dayKey, subtasks: withSubtasks, card }) {
   const [editing, setEditing] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const subs = t.subtasks || [];
@@ -6537,7 +7260,13 @@ function TaskRow({ t, state, setState, compact, draggable, onDragStart, dayKey, 
         draggable={draggable}
         onDragStart={(e)=>onDragStart && onDragStart(e, t)}
         data-testid="task-row"
-        className={`group flex items-start gap-2.5 px-2.5 py-2 rounded-lg hover:bg-ink-800/60 transition-colors ${t.done?'opacity-50':''}`}>
+        style={card ? { '--spine': list?.color || '#a8642f' } : undefined}
+        className={card
+          /* The café's library card: the list's colour as a book spine, the
+             due date as a stamp. */
+          ? `group card cafe-taskcard flex items-start gap-2.5 ${t.done ? 'done' : ''}`
+          : `group flex items-start gap-2.5 px-2.5 py-2 rounded-lg hover:bg-ink-800/60 transition-colors ${t.done?'opacity-50':''}`}>
+        {card && <span className="cafe-spine" style={{ background: list?.color || '#a8642f' }}/>}
         <button onClick={toggle} className={`tick mt-0.5 ${t.done?'on':''}`} aria-label="toggle">
           {t.done && <I.check className="w-3 h-3"/>}
         </button>
@@ -6559,10 +7288,15 @@ function TaskRow({ t, state, setState, compact, draggable, onDragStart, dayKey, 
               {t.due && <span className={t.due < todayKey() && !t.done ? 'text-combat' : ''}>{t.due}</span>}
               {q && <span className="px-1.5 rounded-sm border border-ink-700">{q.title.toUpperCase()}</span>}
               {person && <span className="text-character">@{person.name}</span>}
-              {list && <span style={{ color: list.color }}>· {list.name}</span>}
+              {list && <span className={card ? undefined : 'ink-on-paper'} style={card ? undefined : { color: list.color }}>· {list.name}</span>}
             </div>
           )}
         </div>
+        {card && cafeDueStamp(t.due, t.done) && (
+          <span className="cafe-stamp shrink-0 mt-1" data-testid="due-stamp" style={{ color: cafeDueStamp(t.due, t.done).color }}>
+            {cafeDueStamp(t.due, t.done).text}
+          </span>
+        )}
         {withSubtasks && (
           <button onClick={()=>setExpanded(v => !v)} data-testid="subtask-toggle"
             aria-expanded={expanded} aria-label={`Subtasks of ${t.title}`}
@@ -7582,8 +8316,11 @@ function HabitRow({ h, state, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
       onDragOver={reordering ? onDragOver : undefined}
       onDrop={reordering ? onDrop : undefined}
       style={{
-        ...(on && !reordering ? { background: `${p.color}14`, borderColor: `${p.color}44` } : {}),
-        ...(isDragOver ? { borderColor: p.color, background: `${p.color}14` } : {}),
+        /* The tint goes OVER the card's own surface, not instead of it —
+           alone it is 8% colour over whatever is behind the card, which
+           on the café's scene is a dark row under dark ink. */
+        ...(on && !reordering ? { background: `linear-gradient(${p.color}14, ${p.color}14), var(--s12)`, borderColor: `${p.color}44` } : {}),
+        ...(isDragOver ? { borderColor: p.color, background: `linear-gradient(${p.color}14, ${p.color}14), var(--s12)` } : {}),
       }}>
 
       {reordering && (
@@ -7875,6 +8612,7 @@ function HabitModal({ habit, state, onClose, onSave, onDelete }) {
    TASKS VIEW  ─ TickTick style: lists + tasks
 ------------------------------------------------------------------- */
 function TasksView({ state, setState }) {
+  const cafe = React.useContext(CafeCtx);
   const [activeList, setActiveList] = useState('all');
   const [filter, setFilter] = useState('open'); /* open | done | all */
   const [newListName, setNewListName] = useState('');
@@ -7894,8 +8632,29 @@ function TasksView({ state, setState }) {
     setActiveList(id); setNewListName(''); setAddingList(false);
   };
 
+  const today = todayKey(), weekAgo = Date.now() - 7 * 86400000;
+  const open = state.tasks.filter(t => !t.done);
+  const cafeStats = [
+    { n: open.length, label: 'Open' },
+    { n: open.filter(t => t.due && t.due < today).length, label: 'Overdue' },
+    { n: open.filter(t => t.due === today).length, label: 'Due today' },
+    { n: state.tasks.filter(t => t.done && t.doneAt >= weekAgo).length, label: 'Done this week' },
+  ];
+
   return (
     <div className="pt-6 fadeUp grid grid-cols-12 gap-4 lg:gap-6">
+      {cafe && (
+        <div className="cafe-wrap col-span-12">
+          <div className="cafe-stats-row" data-testid="cafe-task-stats">
+            {cafeStats.map(st => (
+              <div key={st.label} className="card cafe-stat">
+                <span className="font-display text-[22px] font-semibold leading-[1.1] text-bone-100">{st.n}</span>
+                <span className="text-[10.5px] font-bold tracking-[.07em] uppercase text-bone-400">{st.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {/* lists sidebar */}
       <aside className="col-span-12 md:col-span-3">
         <SectionHeading kicker="Lists" title="Projects" sub="Group what belongs together"/>
@@ -7933,11 +8692,19 @@ function TasksView({ state, setState }) {
             deliberately. Today and the Matrix stay pure capture. */}
         <QuickAddTask state={state} setState={setState} showPicker
           defaultListId={activeList==='all'?'l-inbox':activeList}/>
-        <div className="card p-2">
-          {filtered.length === 0
-            ? <EmptyHint text="Nothing here."/>
-            : filtered.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} subtasks/>) }
-        </div>
+        {cafe ? (
+          <div className="space-y-2">
+            {filtered.length === 0
+              ? <EmptyHint text="Nothing here."/>
+              : filtered.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} subtasks card/>) }
+          </div>
+        ) : (
+          <div className="card p-2">
+            {filtered.length === 0
+              ? <EmptyHint text="Nothing here."/>
+              : filtered.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} subtasks/>) }
+          </div>
+        )}
       </section>
     </div>
   );
@@ -8194,7 +8961,7 @@ function AdminOverview({ state, setState }) {
               <div className="font-display text-bone-100 text-lg">{pillar.name}</div>
               <div className="w-2 h-2 rounded-full" style={{ background: pillar.color }}/>
             </div>
-            <div className="font-display text-4xl leading-none" style={{ color: pillar.color }}>{pct}<span className="text-xl text-bone-400">%</span></div>
+            <div className="ink-on-paper font-display text-4xl leading-none" style={{ color: pillar.color }}>{pct}<span className="text-xl text-bone-400">%</span></div>
             <div className="mt-3 h-1.5 rounded-full bg-ink-700 overflow-hidden">
               <div className="h-full" style={{ width: `${pct}%`, background: pillar.color }}/>
             </div>
@@ -8440,8 +9207,10 @@ function AdminView({ state, setState, hydrate, theme, setTheme, background, chan
           <>
             <SectionHeading kicker={section.kicker} title={section.title} sub={section.sub}/>
             <ThemeCard theme={theme} setTheme={setTheme}/>
+            {theme === 'cafe' && <CafeAmbienceCard/>}
             <GlassCard glass={glass} setGlass={setGlass}/>
-            <BackgroundCard background={background} changeBg={changeBg} theme={theme}/>
+            {/* In the café the scene is the background — see Ambience. */}
+            {theme !== 'cafe' && <BackgroundCard background={background} changeBg={changeBg} theme={theme}/>}
           </>
         )}
 
@@ -8627,12 +9396,34 @@ function BackgroundCard({ background, changeBg, theme }) {
   );
 }
 
+/* The café's scene and card style, from Admin as well as from any page's
+   Ambience button. */
+function CafeAmbienceCard() {
+  const ctx = React.useContext(CafeCtx);
+  const cafe = useCafe();
+  const sc = CAFE_SCENES.find(x => cafe.scene?.type === 'preset' && x.id === cafe.scene.id);
+  return (
+    <div className="card p-5">
+      <div className="text-[10px] font-mono tracking-widest text-bone-400 mb-1">STUDY CAFÉ</div>
+      <div className="font-display text-xl text-bone-100 mb-2">Ambience</div>
+      <p className="text-sm text-bone-400 mb-4">
+        Scene: {sc ? sc.name : cafe.scene?.type === 'image' ? 'your photo' : 'none'} · Cards: {CAFE_CARD_STYLES.find(x => x.id === cafe.style)?.name}
+        {Object.keys(cafe.scenes).length > 0 && ` · ${Object.keys(cafe.scenes).length} section${Object.keys(cafe.scenes).length === 1 ? '' : 's'} with their own scene`}
+      </p>
+      {ctx && <button type="button" onClick={ctx.openAmbience} className="btn-primary text-sm">Open Ambience</button>}
+      <p className="text-[10px] font-mono tracking-wider text-bone-400 mt-4">
+        The scene replaces the background photo while the café is on. Stored on this device only.
+      </p>
+    </div>
+  );
+}
+
 function ThemeCard({ theme, setTheme }) {
   return (
     <div className="card p-5">
       <div className="text-[10px] font-mono tracking-widest text-bone-400 mb-1">APPEARANCE</div>
       <div className="font-display text-xl text-bone-100 mb-5">Theme</div>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {THEMES.map(t => {
           const active = theme === t.id;
           return (
@@ -10548,7 +11339,7 @@ function BeatsView() {
               <div className="beats-orb absolute rounded-full" data-on={playing ? '' : undefined}
                 style={{ inset: 38, animationDelay: '-3s', boxShadow: `inset 0 0 0 1px ${band.color}55` }}/>
               <div className="relative flex flex-col items-center gap-1">
-                <div data-testid="beats-hz" className="font-display text-5xl leading-none" style={{ color: band.color }}>
+                <div data-testid="beats-hz" className="ink-on-paper font-display text-5xl leading-none" style={{ color: band.color }}>
                   {fmtHz(cfg.beat)}
                 </div>
                 <div className="text-[10px] font-mono tracking-[0.2em] text-bone-400 mt-1">{band.name.toUpperCase()}</div>
@@ -10594,7 +11385,7 @@ function BeatsView() {
             {BEAT_BANDS.map(b => (
               <div key={b.id}>
                 <div className="flex items-baseline gap-2 mb-1.5">
-                  <span className="font-display text-base" style={{ color: b.color }}>{b.name}</span>
+                  <span className="ink-on-paper font-display text-base" style={{ color: b.color }}>{b.name}</span>
                   <span className="font-mono text-[10px] text-bone-400">{b.range}</span>
                   <span className="text-[10px] text-bone-400 ml-auto text-right hidden sm:inline">{b.use}</span>
                 </div>
@@ -10603,7 +11394,7 @@ function BeatsView() {
                     const on = cfg.beat === p.hz;
                     return (
                       <button key={p.hz} onClick={() => set({ beat: p.hz })} aria-pressed={on}
-                        className="btn px-3 py-1.5 rounded-full text-xs border flex items-baseline gap-1.5"
+                        className={`btn px-3 py-1.5 rounded-full text-xs border flex items-baseline gap-1.5 ${on ? 'ink-on-paper' : ''}`}
                         style={on
                           ? { borderColor: `${b.color}88`, background: `${b.color}1f`, color: b.color }
                           : { borderColor: 'var(--s3)', color: 'var(--f1, #c9c6b8)' }}>
@@ -10659,7 +11450,7 @@ function BeatsView() {
                       const on = cfg.noise === x.id;
                       return (
                         <button key={x.id} onClick={() => set({ noise: x.id })} aria-pressed={on}
-                          className="btn px-3 py-1.5 rounded-full text-xs border"
+                          className={`btn px-3 py-1.5 rounded-full text-xs border ${on ? 'ink-on-paper' : ''}`}
                           style={on
                             ? { borderColor: `${band.color}88`, background: `${band.color}1f`, color: band.color }
                             : { borderColor: 'var(--s3)', color: 'var(--f1, #c9c6b8)' }}>
