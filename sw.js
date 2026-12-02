@@ -3,7 +3,11 @@
    versions indefinitely. The shell itself (index.html) is network-first —
    see the fetch handler. If the app still looks stale after a deploy,
    Admin › Cache & updates › "Clear cache & reload". */
-const CACHE = 'commanddeck-v10';   // v10: drops anything a signed-out answer may have left in v9
+/* Written by `npm run build` (scripts/stamp.mjs): a hash of the app's own
+   files, so every deploy is a new service worker with a new cache, and
+   the old cache — vendor files included — is dropped on activate. */
+const BUILD = 'ef18ec2bce';
+const CACHE = `commanddeck-${BUILD}`;
 
 /* Written by the page, read by this worker. The SW cannot see localStorage,
    but it needs the sync token to re-register a rotated push subscription while
@@ -35,7 +39,9 @@ const SHELL = [
   '/icons/apple-touch-icon.png',
   '/vendor/react.min.js',
   '/vendor/react-dom.min.js',
-  '/vendor/babel.min.js',
+  '/boot.js?v=ef18ec2bce',
+  '/tw-config.js?v=ef18ec2bce',
+  '/app.js?v=ef18ec2bce',
   '/vendor/tailwind.min.js',
 ];
 

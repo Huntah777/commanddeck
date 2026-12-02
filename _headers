@@ -1,8 +1,21 @@
+# Content-Security-Policy, the same shape as Folio's. Scripts only from
+# this origin: no inline script, no eval, no inline handlers, no
+# javascript: URLs, so injected markup can never run script. That is why
+# the app is compiled ahead of time (src/app.jsx → app.js) and the small
+# head scripts live in boot.js / tw-config.js. Styles keep 'unsafe-inline'
+# because React style attributes and the Tailwind runtime write styles.
+#   img-src https:   Unsplash backgrounds/scenes and YouTube thumbnails
+#   connect-src      prayer times come from api.aladhan.com
+#   frame-src        the Motivation tab's YouTube players
+#   media-src blob:  Beats' lock-screen mode plays through an <audio> element
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
-  Permissions-Policy: camera=(), microphone=(), payment=(), geolocation=(self)
+  Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), geolocation=(self)
+  Cross-Origin-Opener-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.aladhan.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests
 
 /sw.js
   Cache-Control: no-cache, no-store, must-revalidate
