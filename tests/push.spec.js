@@ -4,7 +4,8 @@ import { join } from 'node:path';
 
 /* Playwright runs from the project root (where the config lives). */
 const sw  = readFileSync(join(process.cwd(), 'sw.js'), 'utf8');
-const app = readFileSync(join(process.cwd(), 'index.html'), 'utf8');
+/* The app's source; index.html only loads the compiled app.js. */
+const app = readFileSync(join(process.cwd(), 'src', 'app.jsx'), 'utf8');
 
 /* The page and the service worker have to agree on where the sync token
    lives, and the SW has to re-register a rotated subscription. Both are
