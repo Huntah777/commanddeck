@@ -9,9 +9,10 @@ test.describe('Theme system', () => {
     await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0, { timeout: 10_000 });
   });
 
-  test('default theme is night', async ({ page }) => {
+  /* Study Café is the default (brought across from Folio). */
+  test('default theme is the Study Café', async ({ page }) => {
     const dataTheme = await page.evaluate(() => document.documentElement.dataset.theme);
-    expect(dataTheme).toBe('night');
+    expect(dataTheme).toBe('cafe');
   });
 
   test('theme is stored in localStorage', async ({ page }) => {
