@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { join } from 'node:path';
 
 /* Binaural beats. What is being protected:
 
@@ -379,5 +380,47 @@ test.describe('Beats: looping a section of your music', () => {
     await page.getByRole('button', { name: 'Use whole track' }).click();
     await expect.poll(async () => (await engine(page)).music?.kind, { timeout: 10_000 }).toBe('stream');
     await expect(music.getByRole('button', { name: 'Two tones', exact: true })).toBeVisible();
+  });
+});
+
+/* What "Add music" lets in. It once took only `audio/*` types: MP4s and
+   phone screen recordings (video/*) were turned away as "not audio", and
+   iPhone's picker greyed out MP3s under that filter. */
+test.describe('Beats: adding music files', () => {
+  const fixture = (name) => join(process.cwd(), 'tests', 'fixtures', name);
+
+  test('the picker offers audio and video, with every extension spelled out', async ({ page }) => {
+    await boot(page);
+    await goTab(page, 'Beats');
+    const accept = await page.getByTestId('add-music').getAttribute('accept');
+    for (const t of ['audio/*', 'video/*', '.mp3', '.m4a', '.mp4', '.mov']) expect(accept.split(',')).toContain(t);
+  });
+
+  for (const [file, name] of [['tone.mp3', 'tone'], ['clip.mp4', 'clip']]) {
+    test(`an ${file.split('.').pop().toUpperCase()} is added, plays, and loops`, async ({ page }) => {
+      await boot(page);
+      await goTab(page, 'Beats');
+      await play(page);
+      const music = page.getByTestId('your-music');
+      await music.getByTestId('add-music').setInputFiles(fixture(file));
+      await expect(music.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(async () => (await engine(page)).music?.playing, { timeout: 10_000 }).toBe(true);
+
+      await music.getByRole('button', { name: `Loop a section of ${name}` }).click();
+      await expect(page.getByTestId('loop-wave')).toBeVisible({ timeout: 15_000 });
+      await page.getByRole('button', { name: 'Save loop' }).click();
+      await expect.poll(async () => (await engine(page)).music?.kind, { timeout: 10_000 }).toBe('loop');
+    });
+  }
+
+  test('a file this device cannot play is refused, with a reason', async ({ page }) => {
+    await boot(page);
+    await goTab(page, 'Beats');
+    const music = page.getByTestId('your-music');
+    await music.getByTestId('add-music').setInputFiles({ name: 'broken.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('this is not really an mp3 '.repeat(200)) });
+    await expect(music).toContainText("This device can't play broken.mp3", { timeout: 15_000 });
+    await expect(music.getByRole('button', { name: 'broken', exact: true })).toHaveCount(0);
+    await music.getByTestId('add-music').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
+    await expect(music).toContainText("notes.txt isn't an audio or video file");
   });
 });

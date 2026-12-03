@@ -3585,7 +3585,33 @@ const sanitiseBeats = (v = {}) => ({
    through the graph means the bed volume, the fade on stop and the
    lock-screen mode all apply to it like any other bed. */
 const MUSIC_ID = /^music:[a-z0-9-]{4,40}$/;
-const MUSIC_MAX_BYTES = 80 * 1024 * 1024;
+/* Video files are welcome — their soundtrack is what plays — so the cap is
+   sized for a phone video rather than a song. */
+const MUSIC_MAX_BYTES = 250 * 1024 * 1024;
+const MUSIC_EXT = /\.(mp3|m4a|m4b|mp4|m4v|mov|aac|wav|aif|aiff|caf|ogg|oga|opus|flac|webm|weba|3gp)$/i;
+/* The picker's filter. `audio/*` alone is not enough: iPhone's Files app
+   greys out plenty of MP3s under it, and the Photos picker (where screen
+   recordings and videos live) only opens for video types. So: both
+   families, and every extension spelled out. */
+const MUSIC_ACCEPT = 'audio/*,video/*,.mp3,.m4a,.m4b,.mp4,.m4v,.mov,.aac,.wav,.aif,.aiff,.caf,.ogg,.oga,.opus,.flac,.webm,.weba,.3gp';
+const isMusicFile = (f) => /^(audio|video)\//.test(f.type || '') || MUSIC_EXT.test(f.name || '');
+/* Can this device actually play it? Some files pass every check above and
+   still won't decode here (a .mov on desktop Chrome, FLAC on an older
+   iPhone). Better to say so when it is added than to play silence. */
+const canPlayMusic = (blob) => new Promise((resolve) => {
+  const el = new Audio(), url = URL.createObjectURL(blob);
+  let done = false;
+  const finish = (ok) => {
+    if (done) return; done = true;
+    clearTimeout(timer); el.removeAttribute('src'); el.load(); URL.revokeObjectURL(url);
+    resolve(ok);
+  };
+  const timer = setTimeout(() => finish(false), 10_000);
+  el.preload = 'metadata';
+  el.onloadedmetadata = () => finish(Number.isFinite(el.duration) ? el.duration > 0 : true);
+  el.onerror = () => finish(false);
+  el.src = url;
+});
 const MusicStore = (() => {
   const DB = 'madinah_music', ST = 'tracks';
   let dbp = null;
@@ -10996,9 +11022,11 @@ function YourMusic({ cfg, set, band }) {
     setMsg(null);
     let last = null;
     for (const f of files) {
-      if (!f.type.startsWith('audio/') && !/\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm)$/i.test(f.name)) { setMsg(`${f.name} isn't an audio file.`); continue; }
+      if (!isMusicFile(f)) { setMsg(`${f.name} isn't an audio or video file.`); continue; }
+      if (f.size > MUSIC_MAX_BYTES) { setMsg(`${f.name} is over ${MUSIC_MAX_BYTES / 1024 / 1024} MB.`); continue; }
+      if (!(await canPlayMusic(f))) { setMsg(`This device can't play ${f.name}. MP3 or M4A files work everywhere.`); continue; }
       try { last = await MusicStore.add(f); }
-      catch (err) { setMsg(err.message === 'TOO_BIG' ? `${f.name} is over 80 MB.` : `Couldn't save ${f.name} on this device.`); }
+      catch { setMsg(`Couldn't save ${f.name} on this device — it may be out of storage space.`); }
     }
     if (last) set({ noise: `music:${last}` });
   };
@@ -11032,14 +11060,14 @@ function YourMusic({ cfg, set, band }) {
         <label className="btn px-3 py-1.5 rounded-full text-xs border border-dashed cursor-pointer flex items-center gap-1"
           style={{ borderColor: 'var(--s4)', color: 'var(--f2)' }}>
           <I.plus className="w-3 h-3"/>Add music
-          <input type="file" accept="audio/*" multiple className="hidden" onChange={add} data-testid="add-music"/>
+          <input type="file" accept={MUSIC_ACCEPT} multiple className="hidden" onChange={add} data-testid="add-music"/>
         </label>
       </div>
       {msg && <div className="text-xs text-bone-400 mt-1.5">{msg}</div>}
       {editing && <MusicLoopEditor track={editing} onClose={() => setEditing(null)}/>}
       {tracks.length === 0 && (
         <p className="text-[11px] text-bone-400 mt-1.5">
-          Play a track of your own under the beat — music you own or have the rights to. It stays on this device.
+          Play a track of your own under the beat — music you own or have the rights to. MP3, M4A, or a video's soundtrack (MP4, MOV). It stays on this device.
         </p>
       )}
       {tracks.length > 0 && (
