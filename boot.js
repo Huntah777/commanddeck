@@ -40,9 +40,39 @@ try {
   if (Number.isFinite(_g)) document.documentElement.style.setProperty('--glass-level', Math.min(100, Math.max(0, _g)) / 100);
 } catch {}
 
+/* "Reload" on the update banner lands on /?refresh=<time> so nothing can
+   answer from an old cache; tidy the address bar afterwards. */
+try {
+  if (/[?&]refresh=/.test(location.search)) {
+    var q = location.search.replace(/[?&]refresh=[^&]*/, '').replace(/^&/, '?');
+    history.replaceState(null, '', location.pathname + (q === '?' ? '' : q) + location.hash);
+  }
+} catch (e) {}
+
+/* Updates, the way Folio does them. Every deploy is a new service worker
+   (scripts/stamp.mjs), which takes over as soon as it installs (skipWaiting
+   + clients.claim in sw.js). This page keeps running the version it loaded
+   — nothing is reloaded under your fingers; an earlier version of this app
+   reloaded on its own and it flashed mid-session — it just announces the
+   new one, and the app shows a "Reload" banner.
+
+   An installed PWA on a phone usually resumes rather than reloading, so it
+   never navigates and would never look for a deploy: check whenever it
+   comes back to the front, and every half hour while it stays open. */
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function() {
-    navigator.serviceWorker.register('/sw.js').catch(function(err) {
+  /* The first install fires controllerchange too — that is not an update. */
+  var hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', function () {
+    if (!hadController) { hadController = true; return; }
+    window._cdUpdateReady = true;
+    window.dispatchEvent(new Event('cd-update-ready'));
+  });
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js').then(function (reg) {
+      var check = function () { if (reg && reg.update) reg.update().catch(function () {}); };
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') check(); });
+      setInterval(check, 30 * 60 * 1000);
+    }).catch(function (err) {
       console.warn('SW registration failed:', err);
     });
   });

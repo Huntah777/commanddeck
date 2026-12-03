@@ -4235,12 +4235,41 @@ function App() {
         {state.ui.view === 'shorts' && <ShortsView state={state} setState={setState} onExit={() => setView('today')}/>}
       </main>
       {setupOpen && <TokenSetupModal current={Sync.getToken()} onClose={()=>setSetupOpen(false)} onSubmit={connectWithToken}/>}
+      <UpdateBanner/>
       {!cafeOn && background?.source === 'unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
     </div>
   );
   /* The café paints its scene behind the whole app; every other theme
      keeps the background photo, if one is set. */
   return cafeOn ? <CafeFrame section={state.ui.view}>{app}</CafeFrame> : app;
+}
+
+/* ------------------------------------------------------------------
+   UPDATE BANNER  ─ "A new version is ready · Reload"
+   ------------------------------------------------------------------
+   Shown once a new deploy has taken over in the background (see boot.js).
+   Never reloads by itself — you pick the moment. The Focus timer survives
+   a reload (it is a deadline, not a countdown); Beats stop and need
+   pressing again.
+------------------------------------------------------------------- */
+function UpdateBanner() {
+  const [ready, setReady] = useState(() => !!window._cdUpdateReady);
+  useEffect(() => {
+    const on = () => setReady(true);
+    window.addEventListener('cd-update-ready', on);
+    return () => window.removeEventListener('cd-update-ready', on);
+  }, []);
+  if (!ready) return null;
+  return (
+    <div className="glass-sheet update-banner" role="status" data-testid="update-banner">
+      <span className="flex-1 min-w-0">A new version of Command Deck is ready.</span>
+      <button type="button" className="btn-primary text-xs !py-1.5 !px-3.5"
+        onClick={() => window.location.replace(`/?refresh=${Date.now()}`)}>Reload</button>
+      <button type="button" className="icon-btn sm" aria-label="Later" onClick={() => setReady(false)}>
+        <I.x className="w-3.5 h-3.5"/>
+      </button>
+    </div>
+  );
 }
 
 /* ------------------------------------------------------------------
