@@ -284,6 +284,7 @@ const I = {
   mute:    (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>,
   flag:    (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>,
   shield:  (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/></svg>,
+  scissors: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>,
   headphones: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>,
   sliders: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2.2" fill="var(--s0,#0a0a0b)"/><circle cx="15" cy="12" r="2.2" fill="var(--s0,#0a0a0b)"/><circle cx="8" cy="18" r="2.2" fill="var(--s0,#0a0a0b)"/></svg>,
 };
@@ -3608,7 +3609,7 @@ const MusicStore = (() => {
   return {
     async list() {
       const all = await tx('readonly', s => s.getAll());
-      return (all || []).map(({ id, name, size, added }) => ({ id, name, size, added })).sort((a, b) => a.added - b.added);
+      return (all || []).map(({ id, name, size, added, loop }) => ({ id, name, size, added, loop: loop || null })).sort((a, b) => a.added - b.added);
     },
     async add(file) {
       if (file.size > MUSIC_MAX_BYTES) throw new Error('TOO_BIG');
@@ -3619,10 +3620,68 @@ const MusicStore = (() => {
       return id;
     },
     async get(id) { return (await tx('readonly', s => s.get(id)))?.blob || null; },
+    async getRecord(id) { return (await tx('readonly', s => s.get(id))) || null; },
+    /* Merge into a track's record (its loop, its waveform peaks). */
+    async update(id, patch) {
+      const cur = await tx('readonly', s => s.get(id));
+      if (!cur) return;
+      await tx('readwrite', s => s.put({ ...cur, ...patch }));
+      changed();
+    },
     async remove(id) { await tx('readwrite', s => s.delete(id)); changed(); },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
   };
 })();
+/* Cutting a loop out of a track. The section is copied out of the decoded
+   track and its last `xfade` seconds are crossfaded into its first
+   (equal power), so the jump from the end back to the start lands on the
+   very sample that followed the end — no click, no gap, no bump. Played
+   with an AudioBufferSourceNode, which loops sample-accurately; a media
+   element can't loop a section, only a whole file. */
+const MUSIC_LOOP_MAX = 180, MUSIC_LOOP_MIN = 1;
+const sanitiseLoop = (l, dur) => {
+  if (!l || typeof l !== 'object') return null;
+  let start = Math.max(0, Number(l.start) || 0), end = Math.min(dur ?? Infinity, Number(l.end) || 0);
+  if (!(end - start >= MUSIC_LOOP_MIN)) return null;
+  if (end - start > MUSIC_LOOP_MAX) end = start + MUSIC_LOOP_MAX;
+  const xfade = Math.max(0, Math.min(3, Number(l.xfade) || 0, (end - start) / 3));
+  return { start: Math.round(start * 100) / 100, end: Math.round(end * 100) / 100, xfade: Math.round(xfade * 100) / 100 };
+};
+function buildLoopBuffer(ctx, src, loop) {
+  const sr = src.sampleRate, a = Math.floor(loop.start * sr), b = Math.min(src.length, Math.floor(loop.end * sr));
+  const X = Math.min(Math.floor(loop.xfade * sr), Math.floor((b - a) / 3)), n = b - a - X;
+  const out = ctx.createBuffer(src.numberOfChannels, Math.max(1, n), sr);
+  for (let ch = 0; ch < src.numberOfChannels; ch++) {
+    const s = src.getChannelData(ch), o = out.getChannelData(ch);
+    o.set(s.subarray(a, a + n));
+    for (let i = 0; i < X; i++) {
+      const t = (i / X) * Math.PI / 2;
+      o[i] = s[a + i] * Math.sin(t) + s[a + n + i] * Math.cos(t);
+    }
+  }
+  return out;
+}
+/* The waveform for the editor: the loudest sample in each of `n` slices. */
+function trackPeaks(buf, n = 600) {
+  const out = new Array(n).fill(0), per = Math.max(1, Math.floor(buf.length / n));
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let k = 0; k < n; k++) {
+      let m = 0;
+      for (let i = k * per, e = Math.min(d.length, i + per); i < e; i += 4) { const v = Math.abs(d[i]); if (v > m) m = v; }
+      if (m > out[k]) out[k] = m;
+    }
+  }
+  const top = Math.max(...out) || 1;
+  return out.map(v => Math.round((v / top) * 1000) / 1000);
+}
+/* decodeAudioData, promise-shaped on every browser (older Safari only
+   takes callbacks). */
+const decodeAudio = (ctx, ab) => new Promise((res, rej) => {
+  const p = ctx.decodeAudioData(ab, res, rej);
+  if (p && p.then) p.then(res, rej);
+});
+
 function useMusicTracks() {
   const [tracks, setTracks] = useState([]);
   useEffect(() => {
@@ -3736,8 +3795,25 @@ const Beats = (() => {
   const playMusic = (r, type) => {
     const token = {};
     r.pending = token;
-    MusicStore.get(type.slice(6)).then(blob => {
+    MusicStore.getRecord(type.slice(6)).then(async rec => {
+      const blob = rec?.blob;
       if (!blob || rig !== r || r.pending !== token || r.noise) return;
+      const loop = sanitiseLoop(rec.loop);
+      if (loop) {
+        /* A section: decode, cut, loop. The whole decoded track is dropped
+           as soon as the section has been copied out of it. */
+        const full = await decodeAudio(ctx, await blob.arrayBuffer());
+        if (rig !== r || r.pending !== token || r.noise) return;
+        const buf = buildLoopBuffer(ctx, full, loop);
+        const src = ctx.createBufferSource(), g = ctx.createGain(), now = ctx.currentTime;
+        src.buffer = buf; src.loop = true;
+        g.gain.setValueAtTime(0, now);
+        g.gain.setTargetAtTime(1, now, 0.3);
+        src.connect(g); g.connect(r.noiseGain);
+        src.start();
+        r.noise = { src, g, type, key: bedKey(type), music: { kind: 'loop', length: buf.duration } };
+        return;
+      }
       const el = new Audio();
       el.loop = true;
       el.setAttribute('playsinline', '');
@@ -3751,7 +3827,7 @@ const Beats = (() => {
         el.pause(); URL.revokeObjectURL(el.src); el.removeAttribute('src');
         try { node.disconnect(); } catch {}
       }, Math.max(0, ((when ?? ctx.currentTime) - ctx.currentTime) * 1000));
-      r.noise = { src: { stop }, g, type, key: bedKey(type), el };
+      r.noise = { src: { stop }, g, type, key: bedKey(type), el, music: { kind: 'stream' } };
     }).catch(() => {});
   };
 
@@ -3903,6 +3979,10 @@ const Beats = (() => {
 
     toggle() { rig ? api.stop() : api.start(); },
 
+    /* Play the current bed again from scratch — after a track's loop has
+       been re-cut, say. */
+    refreshBed() { if (rig) setNoise(rig, cfg.noise); },
+
     /* After the system paused us (iOS interruption, a frozen tab). */
     resume() {
       if (!rig) return;
@@ -3942,7 +4022,9 @@ const Beats = (() => {
         left:  rig ? rig.L.frequency.value : null,
         right: rig ? rig.R.frequency.value : null,
         noise: rig ? (rig.noise ? 'on' : 'off') : null,
-        music: rig?.noise?.el ? { playing: !rig.noise.el.paused, time: rig.noise.el.currentTime } : null,
+        music: !rig?.noise?.music ? null
+          : rig.noise.el ? { kind: 'stream', playing: !rig.noise.el.paused, time: rig.noise.el.currentTime }
+          : { kind: 'loop', playing: ctx.state === 'running', length: rig.noise.music.length },
         bed:   rig?.noise ? rig.noise.key : null,
         output: rig ? (rig.el ? 'media-element' : 'speakers') : null,
       };
@@ -10739,9 +10821,175 @@ function BeatsSlider({ label, value, min, max, step, display, onChange, disabled
 
 /* The "Your music" row of the sound bed: your tracks, and a way to add
    more. Picking one plays it as the bed. */
+const fmtSecs = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+
+/* Cut a section out of one of your tracks to loop. The waveform with a
+   handle at each end, exact times underneath, a crossfade for the seam,
+   and a preview that plays the loop exactly as the bed will. */
+function MusicLoopEditor({ track, onClose }) {
+  const [status, setStatus] = useState('loading');
+  const [buf, setBuf] = useState(null);
+  const [peaks, setPeaks] = useState(null);
+  const [loop, setLoop] = useState(null);       // { start, end, xfade }
+  const [previewing, setPreviewing] = useState(false);
+  const preview = useRef(null);                 // { ctx, src }
+  const svgRef = useRef(null);
+  const drag = useRef(null);
+
+  /* Decode once, here — the waveform and the preview both need it. */
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const rec = await MusicStore.getRecord(track.id);
+        const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        const decoded = await decodeAudio(new OAC(2, 1, 44100), await rec.blob.arrayBuffer());
+        if (!live) return;
+        const dur = decoded.duration;
+        setBuf(decoded);
+        const pk = rec.peaks || trackPeaks(decoded);
+        setPeaks(pk);
+        if (!rec.peaks) MusicStore.update(track.id, { peaks: pk }).catch(() => {});
+        setLoop(sanitiseLoop(rec.loop, dur) || { start: 0, end: Math.min(dur, 60), xfade: Math.min(0.5, Math.min(dur, 60) / 3) });
+        setStatus('ready');
+      } catch { if (live) setStatus('error'); }
+    })();
+    return () => { live = false; stopPreview(); };
+  }, [track.id]);
+
+  const dur = buf?.duration || 0;
+  const len = loop ? loop.end - loop.start : 0;
+  /* Every edit goes through the same rules the engine applies. */
+  const update = (patch) => setLoop(l => {
+    const next = { ...l, ...patch };
+    next.start = Math.max(0, Math.min(next.start, dur - MUSIC_LOOP_MIN));
+    next.end = Math.min(dur, Math.max(next.end, next.start + MUSIC_LOOP_MIN));
+    if (next.end - next.start > MUSIC_LOOP_MAX) {
+      if ('start' in patch) next.end = next.start + MUSIC_LOOP_MAX; else next.start = next.end - MUSIC_LOOP_MAX;
+    }
+    next.xfade = Math.max(0, Math.min(next.xfade, (next.end - next.start) / 3, 3));
+    return next;
+  });
+
+  const stopPreview = () => {
+    const p = preview.current; preview.current = null;
+    if (p) { try { p.src.stop(); } catch {} p.ctx.close().catch(() => {}); }
+    setPreviewing(false);
+  };
+  const startPreview = (l = loop) => {
+    stopPreview();
+    if (!buf || !l) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AC(), src = ctx.createBufferSource();
+    src.buffer = buildLoopBuffer(ctx, buf, l);
+    src.loop = true;
+    src.connect(ctx.destination);
+    src.start();
+    preview.current = { ctx, src };
+    setPreviewing(true);
+  };
+  /* While previewing, re-cut a moment after the handles stop moving. */
+  useEffect(() => {
+    if (!preview.current || !loop) return;
+    const t = setTimeout(() => startPreview(loop), 250);
+    return () => clearTimeout(t);
+  }, [loop?.start, loop?.end, loop?.xfade]);
+
+  const timeAt = (clientX) => {
+    const r = svgRef.current.getBoundingClientRect();
+    return Math.max(0, Math.min(dur, ((clientX - r.left) / r.width) * dur));
+  };
+  const onDown = (e) => {
+    if (!loop) return;
+    const t = timeAt(e.clientX);
+    drag.current = Math.abs(t - loop.start) <= Math.abs(t - loop.end) ? 'start' : 'end';
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    update({ [drag.current]: t });
+  };
+  const onMove = (e) => { if (drag.current) update({ [drag.current]: timeAt(e.clientX) }); };
+  const onUp = () => { drag.current = null; };
+
+  const save = async () => {
+    const l = sanitiseLoop(loop, dur);
+    await MusicStore.update(track.id, { loop: l });
+    stopPreview();
+    if (Beats.get().cfg.noise === `music:${track.id}`) Beats.refreshBed();
+    onClose();
+  };
+  const wholeTrack = async () => {
+    await MusicStore.update(track.id, { loop: null });
+    stopPreview();
+    if (Beats.get().cfg.noise === `music:${track.id}`) Beats.refreshBed();
+    onClose();
+  };
+
+  const W = 600, H = 90;
+  const x = (t) => (t / (dur || 1)) * W;
+  const numField = (label, key, max) => (
+    <label className="flex-1 min-w-0">
+      <div className="text-[10px] font-mono tracking-widest text-bone-400 mb-1">{label.toUpperCase()}</div>
+      <input type="number" step="0.1" min="0" max={max} value={loop ? loop[key].toFixed(1) : ''}
+        onChange={e => update({ [key]: Number(e.target.value) || 0 })} aria-label={`Loop ${label}`}
+        className="w-full bg-ink-800 border border-ink-700 rounded-lg px-2.5 py-1.5 text-sm font-mono text-bone-100"/>
+    </label>
+  );
+
+  return (
+    <Modal onClose={() => { stopPreview(); onClose(); }} title="Loop a section">
+      <div className="text-xs text-bone-400 -mt-2 truncate">{track.name}{dur ? ` · ${fmtSecs(dur)}` : ''}</div>
+      {status === 'loading' && <div className="text-sm text-bone-400 py-6 text-center">Reading the track…</div>}
+      {status === 'error' && <div className="text-sm text-bone-400 py-6 text-center">This track couldn't be read on this device.</div>}
+      {status === 'ready' && loop && <>
+        <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" data-testid="loop-wave"
+          className="w-full h-24 rounded-lg cursor-ew-resize touch-none select-none" style={{ background: 'var(--fill)' }}
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+          <rect x={x(loop.start)} y="0" width={Math.max(1, x(loop.end) - x(loop.start))} height={H} fill="var(--accent)" opacity=".16"/>
+          {peaks.map((v, k) => {
+            const px = (k + 0.5) * W / peaks.length, t = (k + 0.5) / peaks.length * dur, h = Math.max(1, v * (H - 8));
+            const inside = t >= loop.start && t <= loop.end;
+            return <line key={k} x1={px} x2={px} y1={(H - h) / 2} y2={(H + h) / 2} stroke={inside ? 'var(--accent)' : 'var(--f2)'} strokeOpacity={inside ? 0.95 : 0.4} strokeWidth={W / peaks.length * 0.7}/>;
+          })}
+          <rect x={x(loop.end) - x(loop.xfade)} y="0" width={x(loop.xfade)} height={H} fill="var(--accent)" opacity=".18"/>
+          {['start', 'end'].map(k => (
+            <g key={k}>
+              <line x1={x(loop[k])} x2={x(loop[k])} y1="0" y2={H} stroke="var(--accent)" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/>
+              <rect x={x(loop[k]) - 5} y={k === 'start' ? 0 : H - 14} width="10" height="14" rx="3" fill="var(--accent)"/>
+            </g>
+          ))}
+        </svg>
+        <div className="flex gap-2">
+          {numField('Start (s)', 'start', dur)}
+          {numField('End (s)', 'end', dur)}
+          <div className="flex-1 min-w-0">
+            <div className="text-[10px] font-mono tracking-widest text-bone-400 mb-1">LENGTH</div>
+            <div data-testid="loop-length" className="py-1.5 text-sm font-mono text-bone-100">{fmtSecs(Math.max(0, len - loop.xfade))}</div>
+          </div>
+        </div>
+        <label className="block">
+          <div className="flex justify-between text-[12.5px] text-bone-300 mb-1"><span>Crossfade at the seam</span><span>{loop.xfade.toFixed(1)} s</span></div>
+          <input type="range" min="0" max={Math.min(3, len / 3)} step="0.1" value={loop.xfade} className="cafe-range w-full" aria-label="Crossfade"
+            onChange={e => update({ xfade: Number(e.target.value) })}/>
+        </label>
+        <p className="text-[11px] text-bone-400">
+          Drag the handles on the waveform, or type the times. The end blends back into the start over the crossfade, so the loop has no seam. Up to {MUSIC_LOOP_MAX / 60} minutes.
+        </p>
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button type="button" className="btn-ghost text-sm flex items-center gap-1.5" onClick={() => previewing ? stopPreview() : startPreview()}>
+            {previewing ? <>{CAFE_PAUSE} Stop preview</> : <>{CAFE_PLAY} Preview loop</>}
+          </button>
+          <div className="flex-1"/>
+          <button type="button" className="btn-ghost text-sm" onClick={wholeTrack}>Use whole track</button>
+          <button type="button" className="btn-primary text-sm" onClick={save}>Save loop</button>
+        </div>
+      </>}
+    </Modal>
+  );
+}
+
 function YourMusic({ cfg, set, band }) {
   const tracks = useMusicTracks();
   const [msg, setMsg] = useState(null);
+  const [editing, setEditing] = useState(null);
   const add = async (e) => {
     const files = [...(e.target.files || [])];
     e.target.value = '';
@@ -10770,7 +11018,12 @@ function YourMusic({ cfg, set, band }) {
                 ? { borderColor: `${band.color}88`, background: `${band.color}1f`, color: band.color }
                 : { borderColor: 'var(--s3)', color: 'var(--f1, #c9c6b8)' }}>
               <button type="button" onClick={() => set({ noise: `music:${t.id}` })} aria-pressed={on}
-                className="pl-3 pr-1.5 py-1.5 max-w-[180px] truncate">{t.name}</button>
+                className="pl-3 pr-1.5 py-1.5 max-w-[180px] truncate">
+                {t.name}
+                {t.loop && <span className="font-mono opacity-70" title={`Looping ${fmtSecs(t.loop.start)}–${fmtSecs(t.loop.end)}`}> · ⟲ {fmtSecs(t.loop.end - t.loop.start - (t.loop.xfade || 0))}</span>}
+              </button>
+              <button type="button" onClick={() => setEditing(t)} aria-label={`Loop a section of ${t.name}`} title="Cut a section to loop"
+                className="px-1 py-1.5 opacity-60 hover:opacity-100"><I.scissors className="w-3 h-3"/></button>
               <button type="button" onClick={() => remove(t.id)} aria-label={`Remove ${t.name}`} title="Remove from this device"
                 className="pr-2.5 pl-0.5 py-1.5 opacity-60 hover:opacity-100"><I.x className="w-3 h-3"/></button>
             </span>
@@ -10783,6 +11036,7 @@ function YourMusic({ cfg, set, band }) {
         </label>
       </div>
       {msg && <div className="text-xs text-bone-400 mt-1.5">{msg}</div>}
+      {editing && <MusicLoopEditor track={editing} onClose={() => setEditing(null)}/>}
       {tracks.length === 0 && (
         <p className="text-[11px] text-bone-400 mt-1.5">
           Play a track of your own under the beat — music you own or have the rights to. It stays on this device.
@@ -10790,7 +11044,7 @@ function YourMusic({ cfg, set, band }) {
       )}
       {tracks.length > 0 && (
         <p className="text-[11px] text-bone-400 mt-1.5">
-          Your tracks aren't tuned to the beat the way the hums are, so they sit best with the bed low.
+          ✂ cuts a section to loop. Your tracks aren't tuned to the beat the way the hums are, so they sit best with the bed low.
         </p>
       )}
     </div>

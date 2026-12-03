@@ -318,3 +318,66 @@ test.describe('Beats: your music', () => {
     }
   });
 });
+
+/* Cutting a loop out of your own track. */
+test.describe('Beats: looping a section of your music', () => {
+  /* Four seconds: 330 Hz for two, then 550 Hz for two. */
+  const twoTone = () => {
+    const sr = 22050, n = sr * 4, b = Buffer.alloc(44 + n * 2);
+    b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+    b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28);
+    b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * (i < n / 2 ? 330 : 550) * i / sr)), 44 + i * 2);
+    return b;
+  };
+
+  test('the loop is exactly the section, and its seam is seamless', async ({ page }) => {
+    await boot(page);
+    const r = await page.evaluate(() => {
+      const sr = 22050, ctx = new OfflineAudioContext(1, 1, sr), src = ctx.createBuffer(1, sr * 4, sr), d = src.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.sin(2 * Math.PI * (i < sr * 2 ? 330 : 550) * i / sr);
+      const loop = sanitiseLoop({ start: 2, end: 4, xfade: 0.5 }, 4);
+      const out = buildLoopBuffer(ctx, src, loop).getChannelData(0);
+      const at = (x, f) => { const w = 2 * Math.PI * f / sr, c = 2 * Math.cos(w); let s1 = 0, s2 = 0;
+        for (let i = 0; i < x.length; i++) { const s0 = x[i] + c * s1 - s2; s2 = s1; s1 = s0; } return s1 * s1 + s2 * s2 - c * s1 * s2; };
+      let step = 0; for (let i = 1; i < out.length; i++) step = Math.max(step, Math.abs(out[i] - out[i - 1]));
+      return { secs: out.length / sr, in: at(out, 550), out: at(out, 330),
+               seam: Math.abs(out[0] - out[out.length - 1]), step,
+               clamp: sanitiseLoop({ start: 0, end: 600, xfade: 9 }, 600), tooShort: sanitiseLoop({ start: 1, end: 1.5 }, 10) };
+    });
+    expect(r.secs).toBeCloseTo(1.5, 2);                     // 2 s, minus the 0.5 s folded into the seam
+    expect(r.in).toBeGreaterThan(r.out * 1000);             // only the second tone
+    expect(r.seam).toBeLessThanOrEqual(r.step * 1.01);      // wrapping round is just another sample step
+    expect(r.clamp).toEqual({ start: 0, end: 180, xfade: 3 }); // three minutes at most
+    expect(r.tooShort).toBeNull();
+  });
+
+  test('cut a section in the editor, save it, and it plays as a loop', async ({ page }) => {
+    await boot(page);
+    await goTab(page, 'Beats');
+    const music = page.getByTestId('your-music');
+    await music.getByTestId('add-music').setInputFiles({ name: 'Two tones.wav', mimeType: 'audio/wav', buffer: twoTone() });
+    await music.getByRole('button', { name: 'Loop a section of Two tones' }).click();
+    await expect(page.getByTestId('loop-wave')).toBeVisible();
+    await page.getByLabel('Loop start (s)').fill('2');
+    await page.getByLabel('Loop end (s)').fill('4');
+    await expect(page.getByTestId('loop-length')).toHaveText('0:01.5');
+    await page.getByRole('button', { name: 'Preview loop' }).click();
+    await expect(page.getByRole('button', { name: 'Stop preview' })).toBeVisible();
+    await page.getByRole('button', { name: 'Save loop' }).click();
+
+    await expect(music.getByRole('button', { name: /^Two tones · ⟲ 0:01\.5$/ })).toHaveAttribute('aria-pressed', 'true');
+    const saved = await page.evaluate(async () => (await MusicStore.list())[0].loop);
+    expect(saved).toEqual({ start: 2, end: 4, xfade: 0.5 });
+
+    await play(page);
+    await expect.poll(async () => (await engine(page)).music?.kind, { timeout: 10_000 }).toBe('loop');
+    expect((await engine(page)).music.length).toBeCloseTo(1.5, 1);
+
+    /* "Use whole track" goes back to streaming the file. */
+    await music.getByRole('button', { name: /Loop a section of Two tones/ }).click();
+    await page.getByRole('button', { name: 'Use whole track' }).click();
+    await expect.poll(async () => (await engine(page)).music?.kind, { timeout: 10_000 }).toBe('stream');
+    await expect(music.getByRole('button', { name: 'Two tones', exact: true })).toBeVisible();
+  });
+});
