@@ -3075,9 +3075,9 @@ const fmtHz = (hz) => `${Number.isInteger(hz) ? hz : hz.toFixed(1)} Hz`;
    of a hertz would make a binaural beat of its own (the Dream pad's
    chorus voices sit a few tenths of a hertz apart across the ears —
    width, far too slow to be heard as a beat; 8D drift moves one sound
-   around the head rather than playing two);
-   and a hum is built on the tone's pitch an octave or two down, so where
-   its partials meet the tone they meet it in tune, not a few hertz off. ── */
+   around the head rather than playing two). They are written in the
+   tone's key, and no note of theirs ever sounds within 50 Hz of another
+   note or of the tone — see the Hums section of renderBed. ── */
 const BED_GROUPS = [
   { id: 'noise',  label: 'Noise'  },
   { id: 'nature', label: 'Nature' },
@@ -3094,12 +3094,8 @@ const BED_SOUNDS = [
   { id: 'wind',   group: 'nature', label: 'Wind',   secs: 30, rate: 16000 },
   { id: 'fire',   group: 'nature', label: 'Fire',   secs: 20, rate: 24000 },
   { id: 'night',  group: 'nature', label: 'Night crickets', secs: 24, rate: 16000 },
-  { id: 'dreampad', group: 'hum', label: 'Dream pad',   secs: 32, rate: 16000, tuned: true },
-  { id: 'drift8d',  group: 'hum', label: '8D drift',    secs: 32, rate: 16000, tuned: true },
-  { id: 'drone',  group: 'hum', label: 'Deep drone',    secs: 30, rate: 16000, tuned: true },
-  { id: 'voice',  group: 'hum', label: 'Voice hum',     secs: 30, rate: 16000, tuned: true },
-  { id: 'bowl',   group: 'hum', label: 'Resonant bowl', secs: 30, rate: 16000, tuned: true },
-  { id: 'fan',    group: 'hum', label: 'Fan',           secs: 12, rate: 16000, tuned: true },
+  { id: 'dreampad', group: 'hum', label: 'Dream pad', secs: 64, rate: 12000, tuned: true },
+  { id: 'drift8d',  group: 'hum', label: '8D drift',  secs: 64, rate: 12000, tuned: true },
 ];
 const bedSound = (id) => BED_SOUNDS.find(s => s.id === id) || BED_SOUNDS[0];
 
@@ -3144,17 +3140,6 @@ function renderBed(id, ctxRate, carrier = 200) {
   };
   /* Add a short event at `start`, wrapping past the end into the start. */
   const event = (out, start, n, fn) => { for (let k = 0; k < n; k++) out[(start + k) % len] += fn(k); };
-  /* Add a steady sine into `out`, optionally shaped by env(i). A rotating
-     phasor rather than Math.sin per sample — far cheaper, and plenty
-     stable over a loop's length in doubles. */
-  const addSine = (out, f, amp, env) => {
-    const c = Math.cos(TAU * f / sr), s = Math.sin(TAU * f / sr), ph = rnd() * TAU;
-    let x = Math.cos(ph), y = Math.sin(ph);
-    for (let i = 0; i < len; i++) {
-      out[i] += y * amp * (env ? env(i) : 1);
-      const nx = x * c - y * s; y = x * s + y * c; x = nx;
-    }
-  };
 
   const noiseBrown = () => { const w = white(); let b = 0; return ring(i => (b = (b + 0.02 * w[i]) / 1.02)); };
   const noisePink = () => {
@@ -3314,187 +3299,225 @@ function renderBed(id, ctxRate, carrier = 200) {
     },
   };
 
-  /* ── Hums ── built on the tone's pitch: `low` is two octaves under
-     it, `mid` one. Rendered once, mono, into both ears. */
-  const low = carrier / 4, mid = carrier / 2;
-  const hums = {
-    drone() {
-      /* An organ-ish drone: ten partials of `low`, each a close pair
-         drifting through each other over tens of seconds — a shimmer far
-         too slow to be heard as a beat — with the brightness swelling
-         and settling twice a loop. */
-      const wf = wander([1, 2]);
-      const swell = ctl(t => 0.35 + 0.65 * wf(t));
-      const out = new Float32Array(len);
-      for (let n = 1; n <= 10; n++) {
-        const f = q(n * low), split = (1 + (n % 3)) / secs, amp = 1 / n ** 1.1;
-        if (f + split > sr / 2.2) break;
-        addSine(out, f, amp, n >= 3 ? swell : null);
-        addSine(out, f + split, amp, n >= 3 ? swell : null);
-      }
-      return out;
-    },
-    voice() {
-      /* Three hummed voices — the tone an octave down, a fifth above
-         that, and the tone's own pitch — mouths closed: a strong low
-         resonance near 260 Hz and little above 1 kHz. Each breathes in
-         its own phrases, staggered so the hum never stops all at once.
-         No vibrato: a 5 Hz wobble is a theta-range rhythm. The pitch
-         only drifts, a few cents, over the whole loop. */
-      const voices = [
-        { f: q(mid), amp: 1,    phrase: 10,  off: 0   },
-        { f: q(mid * 1.5), amp: 0.45, phrase: 7.5, off: 2.6 },
-        { f: q(mid * 2), amp: 0.3,  phrase: 15,  off: 6.1 },
-      ];
-      const TABLE = 4096;
-      const out = new Float32Array(len);
-      for (const v of voices) {
-        const table = new Float32Array(TABLE + 1);
-        for (let h = 1; h * v.f < Math.min(3500, sr / 2.2); h++) {
-          const hz = h * v.f;
-          const a = (1 / h) * (1 + 3 * Math.exp(-(((hz - 260) / 130) ** 2))) / (1 + (hz / 900) ** 4);
-          for (let j = 0; j <= TABLE; j++) table[j] += a * Math.sin(TAU * h * j / TABLE);
-        }
-        /* Drift: a whole number of slow cycles, so the phase still
-           closes when the loop does. */
-        const k = 1 + ((rnd() * 2) | 0), dph = rnd() * TAU, depth = 0.003 * v.f * secs / (TAU * k);
-        const drift = ctl(t => -depth * Math.cos(TAU * k * t + dph));
-        const breath = ctl(t => {
-          const s = ((t * secs + v.off) % v.phrase), end = v.phrase - 0.7;   // 0.7 s to breathe in
-          if (s >= end) return 0;
-          return Math.min(1, s / 1.3) * Math.min(1, (end - s) / 1.6);
-        });
-        for (let i = 0; i < len; i++) {
-          let ph = (v.f * i / sr + drift(i)) % 1; if (ph < 0) ph += 1;
-          const x = ph * TABLE, j = x | 0;
-          out[i] += v.amp * breath(i) * (table[j] + (table[j + 1] - table[j]) * (x - j));
-        }
-      }
-      return out;
-    },
-    bowl() {
-      /* A struck metal bowl, three strikes a loop. Its partials are not
-         harmonic (≈ 1 : 2.7 : 5.2 : 8.3 : 12), and each is a close pair
-         that slowly warbles — kept under 0.7 Hz, well below the beat. The
-         fundamental sits an octave under the tone. */
-      const ratios = [1, 2.71, 5.15, 8.3, 12.1], amps = [1, 0.55, 0.3, 0.16, 0.08];
-      const taus = [9, 6, 3.8, 2.4, 1.4], splits = [8, 10, 13, 16, 20];   // ÷ secs → Hz
-      const strikes = [0, 1, 2].map(k => ({ at: (k + 0.1 + rnd() * 0.3) * secs / 3, amp: 0.75 + rnd() * 0.25 }));
-      const out = new Float32Array(len);
-      ratios.forEach((r, p) => {
-        const f = q(mid * r);
-        if (f > sr / 2.2) return;
-        const env = ctl(t => {
-          const s = t * secs; let e = 0;
-          for (const st of strikes) {
-            const dt = (((s - st.at) % secs) + secs) % secs;
-            e += st.amp * Math.min(1, dt / 0.004) * Math.exp(-dt / taus[p]);
-          }
-          return e;
-        });
-        addSine(out, f, amps[p], env);
-        addSine(out, f + splits[p] / secs, amps[p], env);
-      });
-      return out;
-    },
-    fan() {
-      /* The motor: a quiet hum on `low` and its next two partials. The
-         air (below) is noise, different in each ear. */
-      const out = new Float32Array(len);
-      [0.5, 0.3, 0.15].forEach((a, k) => addSine(out, q((k + 1) * low), a));
-      return out;
-    },
-  };
+  /* ── Hums ── two slow ambient pieces rather than held drones, modelled
+     on BetterSleep's "Spa Dreamscape" and Endel's "8D Odyssey": a chord
+     progression (a new chord every 8 s), a soft bass line under it and a
+     melody over it, looping every 64 s — the progression twice, with a
+     different melody each time round.
 
-  /* ── Pads ── the warm, slowly breathing chord beds that sleep and focus
-     apps are built on (BetterSleep's "Spa Dreamscape", Endel's "8D
-     Odyssey"). Each note is a soft sawtooth with everything above a few
-     hundred hertz rolled away, played by a few slightly detuned voices —
-     the chorus that makes a pad glow — and its brightness drifts between
-     a darker and a lighter version of itself. */
+     They play under a binaural beat, so the music keeps three rules:
+
+     No two notes sounding at once are closer than 50 Hz — chord, melody,
+     bass, or the binaural tones themselves. Two notes N Hz apart flutter
+     at N Hz, and 25 Hz apart is a 25 Hz flutter, right where the beat
+     lives. So everything above the bass sits on B, the tone's pitch
+     raised by octaves to 200–400 Hz, from 1.5·B up: high enough that the
+     scale's smallest step (D over C, ¼·B) is 50 Hz or more, and at least
+     half the tone's pitch above both tones. The bass is a pure sine (no
+     overtones to collide) at half the tone's pitch or lower, one note at
+     a time with a breath between.
+
+     The scale is the major pentatonic in just intonation — no semitones,
+     so no close pairs, and every overtone lands on an overtone — and the
+     chord voicings are chosen so that at every change a note is either
+     held or moves to somewhere 50 Hz clear of everything still sounding.
+
+     Nothing changes faster than every 2 s: notes swell in over a third
+     of a second, chords crossfade over 3 s. */
+  let B = carrier;
+  while (B < 200) B *= 2;
+  const CHORD_SECS = 8, XF = 1.5;                   // chord length; half the crossfade
+  /* Upper voices as multiples of B; bass as a multiple of the tone. */
+  const CHORDS = {
+    C:  { up: [1.5, 2, 2.5],       bass: 1 / 2  },   // G C E   over C
+    Am: { up: [2, 2.5, 10 / 3],    bass: 5 / 12 },   // C E A   over A
+    G:  { up: [1.5, 2.25, 10 / 3], bass: 3 / 8  },   // G D A   over G (sus2)
+    Em: { up: [1.5, 2.25, 2.5],    bass: 5 / 16 },   // G D E   over E (m7, no fifth)
+  };
+  const MELODY = [2, 2.25, 2.5, 3, 10 / 3, 4];       // C D E G A C — the same scale, above the chords
+
   const T = 2048;
+  /* One period of a soft sawtooth with everything above `cutoff` rolled
+     away — the body of a pad. Cached per pitch. */
+  const tables = new Map();
   const padTable = (f, cutoff) => {
+    const key = `${f}/${cutoff}`;
+    if (tables.has(key)) return tables.get(key);
     const t = new Float32Array(T + 1);
     for (let h = 1; h * f < Math.min(cutoff * 3, sr / 2.2); h++) {
       const a = (1 / h) / (1 + ((h * f) / cutoff) ** 4);
       for (let j = 0; j <= T; j++) t[j] += a * Math.sin(TAU * h * j / T);
     }
+    tables.set(key, t);
     return t;
   };
-  /* One note into L (and R, panned) — `detune` in whole cycles per loop,
-     so every voice still closes on itself when the loop does. */
-  const addPadNote = (L, R, f, amp, { detune, pan, gain, env, bright }) => {
-    const dark = padTable(f, 420), lite = padTable(f, 1250);
-    detune.forEach((d, u) => {
-      const fu = f + d / secs, ph0 = rnd(), vg = gain?.[u] ?? 1;
-      const a = ((pan?.[u] ?? 0) + 1) * Math.PI / 4;
-      const gL = R ? Math.cos(a) : 1, gR = Math.sin(a);
-      for (let i = 0; i < len; i++) {
-        const ph = (ph0 + fu * i / sr) % 1, x = ph * T, j = x | 0, fr = x - j;
-        const b = bright(i);
-        const v = (dark[j] + (dark[j + 1] - dark[j]) * fr) * (1 - b) + (lite[j] + (lite[j + 1] - lite[j]) * fr) * b;
-        const sm = v * amp * vg * env(i);
+  /* The same pitch always starts from the same phase, so a note held
+     across a chord change crossfades into itself seamlessly. */
+  const phaseOf = (f, voice) => ((f * 7.31 + voice * 0.37) % 1 + 1) % 1;
+  /* Render `fn(i, k)` over a stretch of the ring that may wrap past the end. */
+  const span = (startSec, durSec, fn) => {
+    const s0 = Math.round(startSec * sr), n = Math.round(durSec * sr);
+    for (let k = 0; k < n; k++) fn(((s0 + k) % len + len) % len, k, n);
+  };
+
+  /* Slow curves sampled every 64 samples into an array — read as
+     arr[i >> 6] in the inner loops below, which run millions of times. */
+  const curve = (fn) => {
+    const n = Math.ceil(len / 64) + 1, a = new Float32Array(n);
+    for (let j = 0; j < n; j++) a[j] = fn(((j * 64) % len) / len);
+    return a;
+  };
+  /* A chord's upper voices for one 8 s slot, faded in and out over the
+     crossfade either side so a held note's two halves sum to exactly one.
+     The hot loop of the whole renderer, so written plainly: a running
+     phase, no per-sample calls. */
+  const XS = Math.round(2 * XF * sr);
+  const fadeIn = new Float32Array(XS);
+  for (let k = 0; k < XS; k++) fadeIn[k] = 0.5 - 0.5 * Math.cos(Math.PI * k / XS);
+  const addChordNote = (L, R, f, amp, slot, { voices, lo, hi, bright, breath }) => {
+    const dark = padTable(f, lo), lite = padTable(f, hi);
+    const s0 = Math.round((slot * CHORD_SECS - XF) * sr), n = Math.round((CHORD_SECS + 2 * XF) * sr);
+    voices.forEach(({ d, pan = 0, g = 1 }, v) => {
+      const fu = f + d / secs, inc = fu / sr * T;
+      const ang = (pan + 1) * Math.PI / 4, gL = (R ? Math.cos(ang) : 1) * amp * g, gR = Math.sin(ang) * amp * g;
+      let i = ((s0 % len) + len) % len;
+      let x = (((phaseOf(fu, v) + fu * i / sr) % 1) + 1) % 1 * T;
+      for (let k = 0; k < n; k++) {
+        const env = k < XS ? fadeIn[k] : k >= n - XS ? fadeIn[n - 1 - k] : 1;
+        const j = x | 0, fr = x - j, b = bright[i >> 6];
+        const dv = dark[j] + (dark[j + 1] - dark[j]) * fr, lv = lite[j] + (lite[j + 1] - lite[j]) * fr;
+        const sm = (dv + (lv - dv) * b) * env * breath[i >> 6];
         L[i] += sm * gL;
         if (R) R[i] += sm * gR;
+        x += inc; if (x >= T) x -= T;
+        if (++i === len) i = 0;
       }
     });
   };
-  /* A note's own slow breath: a whole number of swells per loop, each note
-     on its own phase so the chord shimmers rather than pumping together. */
-  const breathe = (cycles, depth) => {
-    const ph = rnd() * TAU, w = wander([1, 3]);
-    return ctl(t => 1 - depth * (0.5 + 0.5 * Math.sin(TAU * cycles * t + ph)) * (0.6 + 0.4 * w(t)));
+  /* The bass: a pure sine, one note per chord, breathing out before the
+     next comes in so two bass notes never overlap. */
+  const SIN = new Float32Array(T + 1);
+  for (let j = 0; j <= T; j++) SIN[j] = Math.sin(TAU * j / T);
+  const sinAt = (cycles) => { const x = (cycles - Math.floor(cycles)) * T, j = x | 0; return SIN[j] + (SIN[j + 1] - SIN[j]) * (x - j); };
+  const addBass = (M, f, amp, slot) => {
+    const att = 1.4, ph0 = phaseOf(f, 9);
+    span(slot * CHORD_SECS, CHORD_SECS, (i, k, n) => {
+      const u = k / sr, left = (n - k) / sr;
+      const env = Math.min(1, u / att) ** 2 * Math.min(1, left / att) ** 2;
+      M[i] += sinAt(ph0 + f * i / sr) * amp * env;
+    });
   };
+  /* A melody note: a soft swell, a slow fade while held, and a long tail
+     after — sine plus a little of its octave and twelfth. */
+  const addMelodyNote = (M, f, amp, startSec, durSec, { octave, twelfth }) => {
+    const att = 0.35, tail = 1.6, ph0 = phaseOf(f, 5), fall = Math.exp(-3.5 / (tail * sr));
+    let decay = 1;
+    span(startSec, durSec + tail, (i, k) => {
+      const u = k / sr;
+      let env = u < att ? 0.5 - 0.5 * Math.cos(Math.PI * u / att) : 1;
+      env *= 1 - 0.35 * Math.min(1, u / Math.max(durSec, 0.1));
+      if (u > durSec) env *= (decay *= fall);
+      const c = ph0 + f * i / sr;
+      M[i] += (sinAt(c) + octave * sinAt(2 * c) + (twelfth ? twelfth * sinAt(3 * c) : 0)) * amp * env;
+    });
+  };
+  /* Melody, written a chord at a time: a rhythm from `rhythms`, long notes
+     landing on the chord, short ones free to pass between, moving mostly
+     by step. Any note of the scale is safe against any chord — that is
+     what the scale and the voicings were chosen for. */
+  const writeMelody = (M, progression, rhythms, amp, timbre) => {
+    let at = 2;                                        // index into MELODY
+    for (let slot = 0; slot < progression.length; slot++) {
+      const chord = CHORDS[progression[slot]];
+      const chordIdx = MELODY.map((m, j) => chord.up.includes(m) ? j : -1).filter(j => j >= 0);
+      const rhythm = rhythms[(rnd() * rhythms.length) | 0];
+      for (const [start, dur] of rhythm) {
+        let next;
+        if (dur >= 4 && chordIdx.length) {
+          next = chordIdx.reduce((best, j) => Math.abs(j - at) < Math.abs(best - at) ? j : best, chordIdx[0]);
+          if (rnd() < 0.35) next = chordIdx[(rnd() * chordIdx.length) | 0];
+        } else {
+          next = Math.max(0, Math.min(MELODY.length - 1, at + [-2, -1, -1, 1, 1, 2][(rnd() * 6) | 0]));
+        }
+        at = next;
+        addMelodyNote(M, q(MELODY[at] * B), amp, slot * CHORD_SECS + start, dur, timbre);
+      }
+    }
+  };
+  /* A note's own slow breath, the same wherever that pitch turns up. */
+  const breaths = new Map();
+  const breathOf = (f, depth) => {
+    if (!breaths.has(f)) {
+      const w = wander([2, 3, 5]);
+      breaths.set(f, curve(t => 1 - depth * w(t)));
+    }
+    return breaths.get(f);
+  };
+
   const pads = {
-    /* Root, fifth and octaves on the tone's own pitch — the open,
-       glowing chord of a spa track (BetterSleep's sits on B3–B5, energy
-       almost all between 120 and 500 Hz) — chorus voices per note thrown
-       wide across the stereo field, each note breathing on a 4–8 s swell. */
+    /* Bright and open: C – Am – G – Em, chorus voices thrown wide, a
+       bell-like melody in the middle of the field. */
     dreampad() {
-      const L = new Float32Array(len), R = new Float32Array(len);
-      const brightF = wander([1, 2, 3]);
-      const br = ctl(t => 0.15 + 0.45 * brightF(t));
-      [[2, 1], [3, 0.5], [4, 0.62], [6, 0.26], [8, 0.14]].forEach(([r, amp], n) => {
-        addPadNote(L, R, q(mid * r), amp, {
-          detune: [0, 7, -11], pan: [0, -0.95, 0.95], gain: [0.55, 1, 1],
-          env: breathe([8, 6, 5, 4, 7][n], 0.35), bright: br,
+      const L = new Float32Array(len), R = new Float32Array(len), M = new Float32Array(len);
+      const bf = wander([1, 2, 3]);
+      const bright = curve(t => 0.2 + 0.45 * bf(t));
+      const progression = ['C', 'Am', 'G', 'Em', 'C', 'Am', 'G', 'Em'];
+      progression.forEach((name, slot) => {
+        const chord = CHORDS[name];
+        chord.up.forEach((r, n) => {
+          const f = q(r * B);
+          addChordNote(L, R, f, [0.8, 0.7, 0.55][n], slot, {
+            voices: [{ d: 0, g: 0.55 }, { d: 13, pan: -0.95 }, { d: -19, pan: 0.95 }],
+            lo: 500, hi: 1500, bright, breath: breathOf(f, 0.3),
+          });
         });
+        addBass(M, q(chord.bass * carrier), 0.4, slot);
       });
+      writeMelody(M, progression,
+        [[[0, 2], [2, 2], [4, 4]], [[0, 4], [4, 2], [6, 2]], [[0, 2], [2, 6]], [[0, 4], [4, 4]], [[2, 2], [4, 4]]],
+        0.42, { octave: 0.22, twelfth: 0.06 });
+      for (let i = 0; i < len; i++) { L[i] += M[i]; R[i] += M[i]; }
       return { left: L, right: R };
     },
-    /* A darker minor-seventh pad that circles the head, the way "8D"
-       audio does: one sound, moved — louder in the near ear, and reaching
-       the far ear a fraction of a millisecond later, which is what makes
-       it feel like it travels through your head rather than just sliding
-       left and right. One orbit every 2–3 s, wavering so it never quite
-       repeats — still well under once a second, so not a rhythm. */
+    /* Darker and slower: Am – Em – G – C, a breathier, sparser melody, and
+       the whole piece circling the head the way "8D" audio does — one
+       sound moved, louder in the near ear and reaching the far ear a
+       fraction of a millisecond later, so it travels through the head
+       rather than sliding side to side. One orbit every 2–3 s, wavering
+       so it never quite repeats; still well under once a second. */
     drift8d() {
       const M = new Float32Array(len);
-      const brightF = wander([1, 2]);
-      const br = ctl(t => 0.1 + 0.35 * brightF(t));
-      /* Endel's sits around 185 Hz with three quarters of its energy
-         between 120 and 250 Hz: weight on the tone's pitch, the fifth
-         below for warmth, and the minor seventh and third voiced up high.
-         No two notes closer than 50 Hz — two notes N Hz apart flutter at
-         N Hz, and a minor third down here (200 against 240) would put a
-         40 Hz flutter right on top of the Gamma beat. */
-      [[1, 0.3], [3 / 2, 0.7], [2, 1], [3, 0.55], [18 / 5, 0.42], [24 / 5, 0.3]].forEach(([r, amp], n) => {
-        addPadNote(M, null, q(mid * r), amp, {
-          detune: [0, 5, -8], env: breathe([3, 5, 2, 4, 6, 5][n], 0.4), bright: br,
+      const bf = wander([1, 2]);
+      const bright = curve(t => 0.08 + 0.3 * bf(t));
+      const progression = ['Am', 'Em', 'G', 'C', 'Am', 'Em', 'G', 'C'];
+      progression.forEach((name, slot) => {
+        const chord = CHORDS[name];
+        chord.up.forEach((r, n) => {
+          const f = q(r * B);
+          addChordNote(M, null, f, [0.85, 0.7, 0.5][n], slot, {
+            voices: [{ d: 0 }, { d: 11, g: 0.8 }, { d: -17, g: 0.8 }],
+            lo: 380, hi: 950, bright, breath: breathOf(f, 0.4),
+          });
         });
+        addBass(M, q(chord.bass * carrier), 0.5, slot);
       });
+      writeMelody(M, progression,
+        [[[0, 4], [4, 4]], [[0, 8]], [[2, 6]], [[0, 6]], [[0, 4], [5, 3]]],
+        0.36, { octave: 0.1, twelfth: 0 });
+
       const L = new Float32Array(len), R = new Float32Array(len);
       const wob = rnd() * TAU;
-      const az = ctl(t => Math.sin(TAU * 12 * t + 0.55 * Math.sin(TAU * 3 * t + wob)));      // -1 left … +1 right
-      const front = ctl(t => Math.cos(TAU * 12 * t + 0.55 * Math.sin(TAU * 3 * t + wob)));
-      const ITD = 0.00066 * sr;   // the most a sound can arrive late at the far ear
+      const angle = (t) => TAU * 24 * t + 0.55 * Math.sin(TAU * 6 * t + wob);
+      const az = ctl(t => Math.sin(angle(t)));          // -1 left … +1 right
+      const front = ctl(t => Math.cos(angle(t)));
+      const ITD = 0.00066 * sr;                         // the most a sound arrives late at the far ear
       const read = (pos) => {
         const p = ((pos % len) + len) % len, j = Math.floor(p), fr = p - j;
         return M[j] + (M[(j + 1) % len] - M[j]) * fr;
       };
       for (let i = 0; i < len; i++) {
         const x = az(i), p = 0.5 + 0.45 * x;
-        const behind = 0.86 + 0.14 * front(i);                  // a touch quieter passing behind
+        const behind = 0.86 + 0.14 * front(i);          // a touch quieter passing behind
         L[i] = read(i - Math.max(0,  x) * ITD) * Math.cos(p * Math.PI / 2) * behind;
         R[i] = read(i - Math.max(0, -x) * ITD) * Math.sin(p * Math.PI / 2) * behind;
       }
@@ -3509,17 +3532,8 @@ function renderBed(id, ctxRate, carrier = 200) {
     left = gen(); right = gen();
   } else if (nature[id]) {
     left = nature[id](0, shared); right = nature[id](1, shared);
-  } else if (pads[id]) {
-    ({ left, right } = pads[id]());
-  } else if (id === 'fan') {
-    const motor = hums.fan();
-    const air = () => lowpass(noisePink(), 1600, 2);
-    const scaleTo = (x, rms) => { let s = 0; for (const v of x) s += v * v; const k = rms / Math.sqrt(s / x.length || 1); return x.map(v => v * k); };
-    const m = scaleTo(motor, 0.035);
-    left = scaleTo(air(), 0.2).map((v, i) => v + m[i]);
-    right = scaleTo(air(), 0.2).map((v, i) => v + m[i]);
   } else {
-    left = hums[id](); right = left;
+    ({ left, right } = pads[id]());
   }
 
   /* Much the same loudness for every sound. Levelled by RMS, then a soft
@@ -3550,11 +3564,76 @@ const sanitiseBeats = (v = {}) => ({
   beat:      Math.round(beatsNum(v.beat, BEAT_MIN, BEAT_MAX, 10) * 10) / 10,
   carrier:   Math.round(beatsNum(v.carrier, 100, 400, 200)),
   volume:    Math.round(beatsNum(v.volume, 0, 100, 35)),
-  noise:     BED_SOUNDS.some(n => n.id === v.noise) ? v.noise : 'brown',
+  /* The drone, voice, bowl and fan hums were retired for the two pads;
+     a device that had one picked keeps a hum, the nearest thing left. */
+  noise:     BED_SOUNDS.some(n => n.id === v.noise) || MUSIC_ID.test(String(v.noise)) ? v.noise
+           : ['drone', 'voice', 'bowl', 'fan'].includes(v.noise) ? 'dreampad' : 'brown',
   noiseVol:  Math.round(beatsNum(v.noiseVol, 0, 100, 30)),
   mode:      v.mode === 'lock' ? 'lock' : 'mix',
   stopAfter: BEATS_STOP_AFTER.includes(Number(v.stopAfter)) ? Number(v.stopAfter) : 0,
 });
+
+/* ── Your music ─────────────────────────────────────────────────────
+   Tracks you add yourself, played as the bed. Kept in IndexedDB on this
+   device — audio is far too big for the synced state — and never sent
+   anywhere. Selected in the bed as `music:<id>`.
+
+   Played by streaming through a media element into the Beats graph
+   (MediaElementSource), not decoded whole: a five-minute song decoded
+   into memory is ~100 MB, which a phone will not thank you for. Going
+   through the graph means the bed volume, the fade on stop and the
+   lock-screen mode all apply to it like any other bed. */
+const MUSIC_ID = /^music:[a-z0-9-]{4,40}$/;
+const MUSIC_MAX_BYTES = 80 * 1024 * 1024;
+const MusicStore = (() => {
+  const DB = 'madinah_music', ST = 'tracks';
+  let dbp = null;
+  const db = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(ST, { keyPath: 'id' });
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => { dbp = null; rej(r.error); };
+  }));
+  const tx = async (mode, fn) => {
+    const d = await db();
+    return new Promise((res, rej) => {
+      const t = d.transaction(ST, mode), out = fn(t.objectStore(ST));
+      t.oncomplete = () => res(out?.result);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
+  };
+  const subs = new Set();
+  const changed = () => subs.forEach(fn => fn());
+  return {
+    async list() {
+      const all = await tx('readonly', s => s.getAll());
+      return (all || []).map(({ id, name, size, added }) => ({ id, name, size, added })).sort((a, b) => a.added - b.added);
+    },
+    async add(file) {
+      if (file.size > MUSIC_MAX_BYTES) throw new Error('TOO_BIG');
+      const id = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      const name = file.name.replace(/\.[a-z0-9]{2,5}$/i, '').trim().slice(0, 40) || 'Track';
+      await tx('readwrite', s => s.put({ id, name, size: file.size, type: file.type, added: Date.now(), blob: file }));
+      changed();
+      return id;
+    },
+    async get(id) { return (await tx('readonly', s => s.get(id)))?.blob || null; },
+    async remove(id) { await tx('readwrite', s => s.delete(id)); changed(); },
+    subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
+  };
+})();
+function useMusicTracks() {
+  const [tracks, setTracks] = useState([]);
+  useEffect(() => {
+    let live = true;
+    const load = () => MusicStore.list().then(t => { if (live) setTracks(t); }).catch(() => {});
+    load();
+    const off = MusicStore.subscribe(load);
+    return () => { live = false; off(); };
+  }, []);
+  return tracks;
+}
 
 const BeatsStore = {
   read() {
@@ -3631,6 +3710,7 @@ const Beats = (() => {
   /* Swap the bed: the old one fades out as the new one fades in. */
   const setNoise = (r, type) => {
     const now = ctx.currentTime;
+    r.pending = null;
     if (r.noise) {
       const { src, g } = r.noise;
       g.gain.setTargetAtTime(0, now, 0.12);
@@ -3638,6 +3718,7 @@ const Beats = (() => {
       r.noise = null;
     }
     if (type === 'none') return;
+    if (MUSIC_ID.test(type)) return playMusic(r, type);
     const src = ctx.createBufferSource();
     src.buffer = bedBuffer(type);
     src.loop = true;
@@ -3647,6 +3728,31 @@ const Beats = (() => {
     src.connect(g); g.connect(r.noiseGain);
     src.start();
     r.noise = { src, g, type, key: bedKey(type) };
+  };
+
+  /* One of your own tracks as the bed: streamed through a media element,
+     looped, faded in. Loading is async, so a quicker change of mind (or a
+     stop) in the meantime wins. */
+  const playMusic = (r, type) => {
+    const token = {};
+    r.pending = token;
+    MusicStore.get(type.slice(6)).then(blob => {
+      if (!blob || rig !== r || r.pending !== token || r.noise) return;
+      const el = new Audio();
+      el.loop = true;
+      el.setAttribute('playsinline', '');
+      el.src = URL.createObjectURL(blob);
+      const node = ctx.createMediaElementSource(el), g = ctx.createGain(), now = ctx.currentTime;
+      g.gain.setValueAtTime(0, now);
+      g.gain.setTargetAtTime(1, now, 0.3);
+      node.connect(g); g.connect(r.noiseGain);
+      el.play().catch(() => {});
+      const stop = (when) => setTimeout(() => {
+        el.pause(); URL.revokeObjectURL(el.src); el.removeAttribute('src');
+        try { node.disconnect(); } catch {}
+      }, Math.max(0, ((when ?? ctx.currentTime) - ctx.currentTime) * 1000));
+      r.noise = { src: { stop }, g, type, key: bedKey(type), el };
+    }).catch(() => {});
   };
 
   /* Rendering a loop takes a moment of main-thread work — up to a few
@@ -3836,6 +3942,7 @@ const Beats = (() => {
         left:  rig ? rig.L.frequency.value : null,
         right: rig ? rig.R.frequency.value : null,
         noise: rig ? (rig.noise ? 'on' : 'off') : null,
+        music: rig?.noise?.el ? { playing: !rig.noise.el.paused, time: rig.noise.el.currentTime } : null,
         bed:   rig?.noise ? rig.noise.key : null,
         output: rig ? (rig.el ? 'media-element' : 'speakers') : null,
       };
@@ -10630,6 +10737,66 @@ function BeatsSlider({ label, value, min, max, step, display, onChange, disabled
   );
 }
 
+/* The "Your music" row of the sound bed: your tracks, and a way to add
+   more. Picking one plays it as the bed. */
+function YourMusic({ cfg, set, band }) {
+  const tracks = useMusicTracks();
+  const [msg, setMsg] = useState(null);
+  const add = async (e) => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    setMsg(null);
+    let last = null;
+    for (const f of files) {
+      if (!f.type.startsWith('audio/') && !/\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm)$/i.test(f.name)) { setMsg(`${f.name} isn't an audio file.`); continue; }
+      try { last = await MusicStore.add(f); }
+      catch (err) { setMsg(err.message === 'TOO_BIG' ? `${f.name} is over 80 MB.` : `Couldn't save ${f.name} on this device.`); }
+    }
+    if (last) set({ noise: `music:${last}` });
+  };
+  const remove = async (id) => {
+    if (cfg.noise === `music:${id}`) set({ noise: 'dreampad' });
+    await MusicStore.remove(id).catch(() => {});
+  };
+  return (
+    <div data-testid="your-music">
+      <div className="text-[10px] font-mono tracking-widest text-bone-400 mb-1.5">YOUR MUSIC</div>
+      <div className="flex flex-wrap gap-1.5">
+        {tracks.map(t => {
+          const on = cfg.noise === `music:${t.id}`;
+          return (
+            <span key={t.id} className={`inline-flex items-center rounded-full text-xs border overflow-hidden ${on ? 'ink-on-paper' : ''}`}
+              style={on
+                ? { borderColor: `${band.color}88`, background: `${band.color}1f`, color: band.color }
+                : { borderColor: 'var(--s3)', color: 'var(--f1, #c9c6b8)' }}>
+              <button type="button" onClick={() => set({ noise: `music:${t.id}` })} aria-pressed={on}
+                className="pl-3 pr-1.5 py-1.5 max-w-[180px] truncate">{t.name}</button>
+              <button type="button" onClick={() => remove(t.id)} aria-label={`Remove ${t.name}`} title="Remove from this device"
+                className="pr-2.5 pl-0.5 py-1.5 opacity-60 hover:opacity-100"><I.x className="w-3 h-3"/></button>
+            </span>
+          );
+        })}
+        <label className="btn px-3 py-1.5 rounded-full text-xs border border-dashed cursor-pointer flex items-center gap-1"
+          style={{ borderColor: 'var(--s4)', color: 'var(--f2)' }}>
+          <I.plus className="w-3 h-3"/>Add music
+          <input type="file" accept="audio/*" multiple className="hidden" onChange={add} data-testid="add-music"/>
+        </label>
+      </div>
+      {msg && <div className="text-xs text-bone-400 mt-1.5">{msg}</div>}
+      {tracks.length === 0 && (
+        <p className="text-[11px] text-bone-400 mt-1.5">
+          Play a track of your own under the beat — music you own or have the rights to. It stays on this device.
+        </p>
+      )}
+      {tracks.length > 0 && (
+        <p className="text-[11px] text-bone-400 mt-1.5">
+          Your tracks aren't tuned to the beat the way the hums are, so they sit best with the bed low.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function BeatsView() {
   const { playing, suspended, endsAt, cfg } = useBeats();
   const band = beatBand(cfg.beat);
@@ -10789,11 +10956,12 @@ function BeatsView() {
                   </div>
                 </div>
               ))}
+              <YourMusic cfg={cfg} set={set} band={band}/>
             </div>
             <BeatsSlider label="Bed volume" testId="beats-noise-volume" value={cfg.noiseVol} min={0} max={100} step={1}
               display={`${cfg.noiseVol}%`} onChange={v => set({ noiseVol: v })} disabled={cfg.noise === 'none'}/>
             <p className="text-[10px] font-mono tracking-wider text-bone-400">
-              Softens the bare tone and masks the room. Hums are tuned to the tone's pitch and play the same in both ears, so they stay in tune with it and add no beat of their own.
+              Softens the bare tone and masks the room. The hums are written in the tone's key and never clash with it.
             </p>
           </div>
 

@@ -174,42 +174,52 @@ test.describe('Beats sound bed', () => {
         const seam = Math.abs(x[0] - x[x.length - 1]) / (step / (x.length - 1));
         return { rms: Math.sqrt(sum / x.length), peak, seam, finite, len: x.length };
       };
-      return { id: s.id, secs: s.secs, same: r.left === r.right, L: stats(r.left), R: stats(r.right) };
+      return { id: s.id, secs: s.secs, rate: r.sr, same: r.left === r.right, L: stats(r.left), R: stats(r.right) };
     }));
-    expect(report).toHaveLength(15);
+    expect(report).toHaveLength(11);
     for (const s of report) {
       for (const c of [s.L, s.R]) {
         expect(c.finite, s.id).toBe(true);
-        expect(c.len, s.id).toBe(s.secs * 16000);
+        expect(c.len, s.id).toBe(s.secs * s.rate);
         expect(c.peak, s.id).toBeLessThanOrEqual(0.6001);
         expect(c.rms, s.id).toBeGreaterThan(0.04);
         expect(c.rms, s.id).toBeLessThanOrEqual(0.2001);
         expect(c.seam, s.id).toBeLessThan(8);
       }
     }
-    /* Hums are the same in both ears; nature and noise are not. */
+    /* Every sound has some width: nothing is the same signal in both ears. */
     const same = Object.fromEntries(report.map(s => [s.id, s.same]));
-    expect(same).toMatchObject({ drone: true, voice: true, bowl: true, rain: false, ocean: false, brown: false });
+    expect(same).toMatchObject({ dreampad: false, drift8d: false, rain: false, ocean: false, brown: false });
   });
 
-  test('a hum is tuned to the tone — its partial lands on the pitch, not beside it', async ({ page }) => {
-    /* Goertzel: the energy at one exact frequency. The drone is built two
-       octaves under the tone, so its 4th partial IS the tone. */
-    const power = await page.evaluate(() => {
+  /* The hums' one hard rule: nothing within 50 Hz of the tone. Two notes
+     N Hz apart flutter at N Hz, and the beat lives below 40. So the band
+     from 45 Hz under the tone to 55 Hz over it (where the other ear's
+     tone sits) has to be empty — while the music is in the tone's key:
+     its bass lands on the tone's pitch an octave down. */
+  test('the hums are in the tone\'s key and leave the tone a clear 50 Hz either side', async ({ page }) => {
+    const r = await page.evaluate(() => {
       const at = (x, f, sr) => {
         const w = 2 * Math.PI * f / sr, c = 2 * Math.cos(w);
         let s1 = 0, s2 = 0;
         for (let i = 0; i < x.length; i++) { const s0 = x[i] + c * s1 - s2; s2 = s1; s1 = s0; }
         return s1 * s1 + s2 * s2 - c * s1 * s2;
       };
-      const out = {};
-      for (const carrier of [200, 250]) {
-        const x = renderBed('drone', 8000, carrier).left;
-        out[carrier] = { on: at(x, carrier, 8000), off: at(x, carrier + 7, 8000) };
+      const out = [];
+      for (const id of ['dreampad', 'drift8d']) for (const carrier of [200, 250]) {
+        const { left: x, sr } = renderBed(id, 8000, carrier);
+        let B = carrier; while (B < 200) B *= 2;
+        const loud = at(x, 1.5 * B, sr);                       // a chord tone, for scale
+        let zone = 0;
+        for (let f = carrier - 45; f <= carrier + 55; f += 1) zone = Math.max(zone, at(x, f, sr));
+        out.push({ id, carrier, bass: at(x, carrier / 2, sr) / at(x, carrier / 2 + 7, sr), zone: zone / loud });
       }
       return out;
     });
-    for (const p of Object.values(power)) expect(p.on).toBeGreaterThan(p.off * 1000);
+    for (const p of r) {
+      expect(p.bass, `${p.id} @${p.carrier}`).toBeGreaterThan(1000);   // the bass is ON the key note
+      expect(p.zone, `${p.id} @${p.carrier}`).toBeLessThan(1e-3);      // 30 dB down near the tone
+    }
   });
 
   /* The pads are modelled on BetterSleep's "Spa Dreamscape" and Endel's
@@ -255,10 +265,56 @@ test.describe('Beats sound bed', () => {
     await bed.getByRole('button', { name: 'Ocean' }).click();
     await expect.poll(async () => (await engine(page)).bed).toMatch(/^ocean@/);
 
-    await bed.getByRole('button', { name: 'Deep drone' }).click();
-    await expect.poll(async () => (await engine(page)).bed).toMatch(/^drone@\d+@200$/);
+    await bed.getByRole('button', { name: 'Dream pad' }).click();
+    await expect.poll(async () => (await engine(page)).bed).toMatch(/^dreampad@\d+@200$/);
     await page.getByTestId('beats-carrier').focus();
     await page.keyboard.press('ArrowRight');
-    await expect.poll(async () => (await engine(page)).bed).toMatch(/^drone@\d+@205$/);
+    await expect.poll(async () => (await engine(page)).bed).toMatch(/^dreampad@\d+@205$/);
+  });
+});
+
+/* Your music: a track you add yourself plays as the bed, stays on this
+   device across a reload, and can be removed. */
+test.describe('Beats: your music', () => {
+  /* Two seconds of a quiet 330 Hz tone as a WAV — a stand-in for a song. */
+  const wav = () => {
+    const sr = 22050, n = sr * 2, b = Buffer.alloc(44 + n * 2);
+    b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+    b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28);
+    b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * 330 * i / sr)), 44 + i * 2);
+    return b;
+  };
+
+  test('add a track, hear it under the beat, keep it, remove it', async ({ page }) => {
+    await boot(page);
+    await goTab(page, 'Beats');
+    const music = page.getByTestId('your-music');
+    await music.getByTestId('add-music').setInputFiles({ name: 'Evening walk.wav', mimeType: 'audio/wav', buffer: wav() });
+    const chip = music.getByRole('button', { name: 'Evening walk', exact: true });
+    await expect(chip).toHaveAttribute('aria-pressed', 'true');           // adding picks it
+
+    await play(page);
+    await expect.poll(async () => (await engine(page)).music?.playing, { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => (await engine(page)).music?.time).toBeGreaterThan(0.2);
+    expect((await engine(page)).bed).toMatch(/^music:m-/);
+    await page.getByRole('button', { name: 'Stop beats' }).click();
+
+    await page.reload(); await mounted(page); await goTab(page, 'Beats');
+    await expect(music.getByRole('button', { name: 'Evening walk', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    await music.getByRole('button', { name: 'Remove Evening walk' }).click();
+    await expect(music.getByRole('button', { name: 'Evening walk', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Sound bed' }).getByRole('button', { name: 'Dream pad' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('a device that had a retired hum picked moves to the Dream pad', async ({ page }) => {
+    await page.goto('/');
+    await page.evaluate(() => { localStorage.clear(); localStorage.setItem('madinah_beats_v1', JSON.stringify({ noise: 'bowl' })); });
+    await page.reload(); await mounted(page); await goTab(page, 'Beats');
+    await expect(page.getByRole('group', { name: 'Sound bed' }).getByRole('button', { name: 'Dream pad' })).toHaveAttribute('aria-pressed', 'true');
+    for (const gone of ['Deep drone', 'Voice hum', 'Resonant bowl', 'Fan']) {
+      await expect(page.getByRole('group', { name: 'Sound bed' }).getByRole('button', { name: gone })).toHaveCount(0);
+    }
   });
 });

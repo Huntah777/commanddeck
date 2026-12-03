@@ -71,6 +71,14 @@ test('every tab renders under the policy, with no violations', async ({ page }) 
   await page.getByRole('group', { name: 'Playback mode' }).getByRole('button', { name: 'Lock screen' }).click();
   await page.getByRole('group', { name: 'Sound bed' }).getByRole('button', { name: 'Rain' }).click();
   await expect.poll(() => page.evaluate(() => Beats.inspect().output)).toBe('media-element');
+  /* Your own music streams from a blob: URL out of IndexedDB. */
+  const sr = 22050, n = sr, wav = Buffer.alloc(44 + n * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(sr, 24); wav.writeUInt32LE(sr * 2, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(6000 * Math.sin(2 * Math.PI * 330 * i / sr)), 44 + i * 2);
+  await page.getByTestId('add-music').setInputFiles({ name: 'Mine.wav', mimeType: 'audio/wav', buffer: wav });
+  await expect.poll(() => page.evaluate(() => Beats.inspect().music?.playing), { timeout: 10_000 }).toBe(true);
   await page.getByRole('button', { name: 'Stop beats' }).click();
 
   expect(errors).toEqual([]);
