@@ -424,3 +424,105 @@ test.describe('Beats: adding music files', () => {
     await expect(music).toContainText("notes.txt isn't an audio or video file");
   });
 });
+
+/* Safari loses an audio Blob that is read out of IndexedDB and put back
+   (WebKit bug 235687). Saving a loop used to re-save the whole track
+   record, audio included, and on an iPhone the track couldn't be read
+   afterwards. Chromium doesn't have the bug, so what is pinned here is the
+   rule that avoids it: after a track is added, its audio record is never
+   written again. */
+test.describe('Beats: your music survives editing (Safari blob bug)', () => {
+  const fixture = (name) => join(process.cwd(), 'tests', 'fixtures', name);
+  /* Log every IndexedDB put/add, by store, from here on. */
+  const watchWrites = (page) => page.evaluate(() => {
+    window.__writes = [];
+    for (const m of ['put', 'add']) {
+      const orig = IDBObjectStore.prototype[m];
+      IDBObjectStore.prototype[m] = function (...a) { window.__writes.push(this.name); return orig.apply(this, a); };
+    }
+  });
+  const writes = (page) => page.evaluate(() => window.__writes);
+
+  test('opening the editor, saving a loop and going back to the whole track never rewrite the audio', async ({ page }) => {
+    await boot(page);
+    await goTab(page, 'Beats');
+    const music = page.getByTestId('your-music');
+    await music.getByTestId('add-music').setInputFiles(fixture('tone.mp3'));
+    await expect(music.getByRole('button', { name: 'tone', exact: true })).toBeVisible();
+
+    await watchWrites(page);
+    await music.getByRole('button', { name: 'Loop a section of tone' }).click();
+    await expect(page.getByTestId('loop-wave')).toBeVisible();
+    await page.getByLabel('Loop end (s)').fill('2');
+    await page.getByRole('button', { name: 'Save loop' }).click();
+    await expect(music.getByRole('button', { name: /^tone · ⟲/ })).toBeVisible();
+    await music.getByRole('button', { name: 'Loop a section of tone' }).click();
+    await page.getByRole('button', { name: 'Use whole track' }).click();
+    await expect(music.getByRole('button', { name: 'tone', exact: true })).toBeVisible();
+
+    const w = await writes(page);
+    expect(w.length).toBeGreaterThan(0);          // the edits were saved…
+    expect(w).not.toContain('tracks');            // …and none of them touched the audio
+
+    /* And the audio still reads after all that. */
+    await music.getByRole('button', { name: 'Loop a section of tone' }).click();
+    await expect(page.getByTestId('loop-wave')).toBeVisible();
+  });
+
+  test('a track saved before the split keeps its loop and plays — its old record untouched', async ({ page }) => {
+    /* Version 1: one store, audio and details together. */
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('seeded')) return;
+      sessionStorage.setItem('seeded', '1');
+      localStorage.clear();
+      const sr = 22050, n = sr * 3, b = new DataView(new ArrayBuffer(44 + n * 2));
+      const str = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+      str(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); b.setUint32(16, 16, true);
+      b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, sr, true); b.setUint32(28, sr * 2, true);
+      b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, n * 2, true);
+      for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, Math.round(8000 * Math.sin(2 * Math.PI * 330 * i / sr)), true);
+      const blob = new Blob([b.buffer], { type: 'audio/wav' });
+      const r = indexedDB.open('madinah_music', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('tracks', { keyPath: 'id' });
+      r.onsuccess = () => {
+        r.result.transaction('tracks', 'readwrite').objectStore('tracks').put({
+          id: 'm-old-1', name: 'Old song', size: blob.size, type: 'audio/wav', added: 1, blob, loop: { start: 0.5, end: 2.5, xfade: 0.5 },
+        });
+        r.result.close();
+      };
+    });
+    await page.goto('/');
+    await mounted(page);
+    await watchWrites(page);
+    await goTab(page, 'Beats');
+    const music = page.getByTestId('your-music');
+    const chip = music.getByRole('button', { name: /^Old song · ⟲ 0:01\.5$/ });
+    await expect(chip).toBeVisible();
+    await chip.click();
+    await play(page);
+    await expect.poll(async () => (await engine(page)).music?.kind, { timeout: 10_000 }).toBe('loop');
+    expect(await writes(page)).not.toContain('tracks');
+  });
+
+  test('a track whose audio is gone says so, and can be removed from the editor', async ({ page }) => {
+    await boot(page);
+    await goTab(page, 'Beats');
+    /* What Safari leaves behind: a record whose audio can't be decoded. */
+    await page.evaluate(() => new Promise((res) => {
+      const r = indexedDB.open('madinah_music', 2);
+      r.onupgradeneeded = () => { r.result.createObjectStore('tracks', { keyPath: 'id' }); r.result.createObjectStore('meta', { keyPath: 'id' }); };
+      r.onsuccess = () => {
+        const t = r.result.transaction(['tracks', 'meta'], 'readwrite');
+        t.objectStore('tracks').put({ id: 'm-lost-1', blob: new Blob(['gone'], { type: 'audio/mpeg' }), added: 1 });
+        t.objectStore('meta').put({ id: 'm-lost-1', name: 'Lost song', size: 4, added: 1, loop: null });
+        t.oncomplete = () => { r.result.close(); res(); };
+      };
+    }));
+    await page.reload(); await mounted(page); await goTab(page, 'Beats');
+    const music = page.getByTestId('your-music');
+    await music.getByRole('button', { name: 'Loop a section of Lost song' }).click();
+    await expect(page.getByTestId('loop-unreadable')).toContainText("can't be read on this device any more");
+    await page.getByRole('button', { name: 'Remove this track' }).click();
+    await expect(music.getByRole('button', { name: 'Lost song', exact: true })).toHaveCount(0);
+  });
+});

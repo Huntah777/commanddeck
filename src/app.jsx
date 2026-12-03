@@ -3612,49 +3612,106 @@ const canPlayMusic = (blob) => new Promise((resolve) => {
   el.onerror = () => finish(false);
   el.src = url;
 });
+/* Two object stores, and the split is the point.
+
+   `tracks` holds the audio, written exactly once — when the file is added —
+   and never written again. Safari loses a Blob that has been read out of
+   IndexedDB and put back (WebKit bug 235687: "Blobs retrieved from
+   IndexedDB and re-saved causes WebkitBlobResource error 1"), so a record
+   that carries the audio must not be re-saved, ever. Saving a loop used to
+   do exactly that, and on an iPhone the track's audio was gone afterwards.
+
+   `meta` holds everything that changes — name, loop points, waveform
+   peaks — and every edit writes only there.
+
+   Version 1 kept everything in `tracks`. Those tracks are given a `meta`
+   entry the first time they are listed, copied out of the old record
+   without writing that record back. */
 const MusicStore = (() => {
-  const DB = 'madinah_music', ST = 'tracks';
+  const DB = 'madinah_music', TRACKS = 'tracks', META = 'meta';
   let dbp = null;
   const db = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(ST, { keyPath: 'id' });
+    const r = indexedDB.open(DB, 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains(TRACKS)) d.createObjectStore(TRACKS, { keyPath: 'id' });
+      if (!d.objectStoreNames.contains(META)) d.createObjectStore(META, { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => { dbp = null; rej(r.error); };
   }));
-  const tx = async (mode, fn) => {
+  /* One transaction over `stores`; fn gets the object stores by name and
+     returns a request (or nothing) whose result is resolved. */
+  const tx = async (stores, mode, fn) => {
     const d = await db();
     return new Promise((res, rej) => {
-      const t = d.transaction(ST, mode), out = fn(t.objectStore(ST));
+      const t = d.transaction(stores, mode);
+      const os = Object.fromEntries([].concat(stores).map(n => [n, t.objectStore(n)]));
+      const out = fn(os);
       t.oncomplete = () => res(out?.result);
       t.onerror = () => rej(t.error);
       t.onabort = () => rej(t.error);
     });
   };
+  const metaOf = (rec) => ({
+    id: rec.id, name: rec.name, size: rec.size, type: rec.type, added: rec.added,
+    loop: rec.loop || null, peaks: rec.peaks || null,
+  });
   const subs = new Set();
   const changed = () => subs.forEach(fn => fn());
   return {
     async list() {
-      const all = await tx('readonly', s => s.getAll());
-      return (all || []).map(({ id, name, size, added, loop }) => ({ id, name, size, added, loop: loop || null })).sort((a, b) => a.added - b.added);
+      const [metas, keys] = await Promise.all([
+        tx(META, 'readonly', s => s[META].getAll()),
+        tx(TRACKS, 'readonly', s => s[TRACKS].getAllKeys()),
+      ]);
+      const byId = new Map((metas || []).map(m => [m.id, m]));
+      /* A track from before the split: copy its details into `meta`. */
+      for (const id of keys || []) {
+        if (byId.has(id)) continue;
+        const old = await tx(TRACKS, 'readonly', s => s[TRACKS].get(id));
+        if (!old) continue;
+        const m = metaOf(old);
+        await tx(META, 'readwrite', s => s[META].put(m));
+        byId.set(id, m);
+      }
+      return [...byId.values()].filter(m => (keys || []).includes(m.id))
+        .map(({ id, name, size, added, loop }) => ({ id, name, size, added, loop: loop || null }))
+        .sort((a, b) => a.added - b.added);
     },
     async add(file) {
       if (file.size > MUSIC_MAX_BYTES) throw new Error('TOO_BIG');
       const id = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
       const name = file.name.replace(/\.[a-z0-9]{2,5}$/i, '').trim().slice(0, 40) || 'Track';
-      await tx('readwrite', s => s.put({ id, name, size: file.size, type: file.type, added: Date.now(), blob: file }));
+      const m = { id, name, size: file.size, type: file.type, added: Date.now(), loop: null, peaks: null };
+      /* The one and only write of the audio. */
+      await tx([TRACKS, META], 'readwrite', s => { s[TRACKS].put({ id, blob: file, added: m.added }); s[META].put(m); });
       changed();
       return id;
     },
-    async get(id) { return (await tx('readonly', s => s.get(id)))?.blob || null; },
-    async getRecord(id) { return (await tx('readonly', s => s.get(id))) || null; },
-    /* Merge into a track's record (its loop, its waveform peaks). */
+    async get(id) { return (await tx(TRACKS, 'readonly', s => s[TRACKS].get(id)))?.blob || null; },
+    /* The audio and the details together. Details from `meta`; a track
+       from before the split falls back to its old record. */
+    async getRecord(id) {
+      const [rec, m] = await Promise.all([
+        tx(TRACKS, 'readonly', s => s[TRACKS].get(id)),
+        tx(META, 'readonly', s => s[META].get(id)),
+      ]);
+      if (!rec) return null;
+      return { ...metaOf(rec), ...(m || {}), blob: rec.blob };
+    },
+    /* Change a track's details — never its audio. */
     async update(id, patch) {
-      const cur = await tx('readonly', s => s.get(id));
-      if (!cur) return;
-      await tx('readwrite', s => s.put({ ...cur, ...patch }));
+      const [rec, m] = await Promise.all([
+        tx(TRACKS, 'readonly', s => s[TRACKS].get(id)),
+        tx(META, 'readonly', s => s[META].get(id)),
+      ]);
+      if (!rec) return;
+      const { blob, ...safe } = patch;                  // the audio is never rewritten
+      await tx(META, 'readwrite', s => s[META].put({ ...(m || metaOf(rec)), ...safe, id }));
       changed();
     },
-    async remove(id) { await tx('readwrite', s => s.delete(id)); changed(); },
+    async remove(id) { await tx([TRACKS, META], 'readwrite', s => { s[TRACKS].delete(id); s[META].delete(id); }); changed(); },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
   };
 })();
@@ -10964,7 +11021,19 @@ function MusicLoopEditor({ track, onClose }) {
     <Modal onClose={() => { stopPreview(); onClose(); }} title="Loop a section">
       <div className="text-xs text-bone-400 -mt-2 truncate">{track.name}{dur ? ` · ${fmtSecs(dur)}` : ''}</div>
       {status === 'loading' && <div className="text-sm text-bone-400 py-6 text-center">Reading the track…</div>}
-      {status === 'error' && <div className="text-sm text-bone-400 py-6 text-center">This track couldn't be read on this device.</div>}
+      {status === 'error' && (
+        <div className="py-4 space-y-3 text-center" data-testid="loop-unreadable">
+          <div className="text-sm text-bone-300">This track's audio can't be read on this device any more.</div>
+          <div className="text-xs text-bone-400">
+            If you cut a loop from it before this was fixed, Safari lost the audio when the loop was saved. Remove it and add the file again — it won't happen again.
+          </div>
+          <button type="button" className="btn-primary text-sm" onClick={async () => {
+            if (Beats.get().cfg.noise === `music:${track.id}`) Beats.set({ noise: 'dreampad' });
+            await MusicStore.remove(track.id).catch(() => {});
+            onClose();
+          }}>Remove this track</button>
+        </div>
+      )}
       {status === 'ready' && loop && <>
         <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" data-testid="loop-wave"
           className="w-full h-24 rounded-lg cursor-ew-resize touch-none select-none" style={{ background: 'var(--fill)' }}
