@@ -176,7 +176,7 @@ test.describe('Beats sound bed', () => {
       };
       return { id: s.id, secs: s.secs, same: r.left === r.right, L: stats(r.left), R: stats(r.right) };
     }));
-    expect(report).toHaveLength(13);
+    expect(report).toHaveLength(15);
     for (const s of report) {
       for (const c of [s.L, s.R]) {
         expect(c.finite, s.id).toBe(true);
@@ -210,6 +210,42 @@ test.describe('Beats sound bed', () => {
       return out;
     });
     for (const p of Object.values(power)) expect(p.on).toBeGreaterThan(p.off * 1000);
+  });
+
+  /* The pads are modelled on BetterSleep's "Spa Dreamscape" and Endel's
+     "8D Odyssey". What has to hold: 8D drift really travels from ear to
+     ear (Endel's swings about ±20 dB), and neither pad flutters anywhere
+     in the 1–40 Hz range the beat lives in — all their movement is
+     slower than once a second. */
+  test('the pads move slowly, and 8D drift travels from ear to ear', async ({ page }) => {
+    const r = await page.evaluate(() => {
+      const SR = 16000, out = {};
+      for (const id of ['dreampad', 'drift8d']) {
+        const { left, right } = renderBed(id, SR, 200);
+        /* Loudness per 50 ms, each ear and both together */
+        const hop = SR / 20, L = [], R = [], M = [];
+        for (let s = 0; s + hop <= left.length; s += hop) {
+          let l = 0, r2 = 0, m = 0;
+          for (let i = s; i < s + hop; i++) { l += left[i] ** 2; r2 += right[i] ** 2; m += ((left[i] + right[i]) / 2) ** 2; }
+          L.push(Math.sqrt(l / hop)); R.push(Math.sqrt(r2 / hop)); M.push(Math.sqrt(m / hop));
+        }
+        const bal = L.map((l, i) => 20 * Math.log10((l + 1e-9) / (R[i] + 1e-9)));
+        /* How much the loudness wobbles faster than 1 Hz, against slower */
+        const mean = M.reduce((a, b) => a + b, 0) / M.length, e = M.map(v => v - mean), n = e.length;
+        let slow = 0, fast = 0;
+        for (let k = 1; k < n / 2; k++) {
+          const hz = k * 20 / n;
+          let re = 0, im = 0;
+          for (let i = 0; i < n; i++) { re += e[i] * Math.cos(2 * Math.PI * k * i / n); im -= e[i] * Math.sin(2 * Math.PI * k * i / n); }
+          if (hz < 1) slow += re * re + im * im; else fast += re * re + im * im;
+        }
+        out[id] = { swing: Math.max(...bal) - Math.min(...bal), fastShare: fast / (slow + fast) };
+      }
+      return out;
+    });
+    expect(r.drift8d.swing).toBeGreaterThan(30);     // ±15 dB and more
+    expect(r.dreampad.swing).toBeLessThan(16);       // wide but it stays put (Spa Dreamscape: ~10 dB)
+    for (const p of Object.values(r)) expect(p.fastShare).toBeLessThan(0.15);
   });
 
   test('switching sound while playing swaps the bed; moving the pitch retunes a hum', async ({ page }) => {

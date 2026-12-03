@@ -3070,8 +3070,12 @@ const fmtHz = (hz) => `${Number.isInteger(hz) ? hz : hz.toFixed(1)} Hz`;
    beat. Movement here is either slower than once a second (waves, gusts,
    breath) or irregular (drops, crackles, bubbles).
 
-   Hums are the same in both ears and tuned to the tone. Anything tonal
-   that differed between the ears would make a binaural beat of its own;
+   Hums carry the same pitches in both ears and are tuned to the tone.
+   Anything tonal that differed between the ears by more than a fraction
+   of a hertz would make a binaural beat of its own (the Dream pad's
+   chorus voices sit a few tenths of a hertz apart across the ears —
+   width, far too slow to be heard as a beat; 8D drift moves one sound
+   around the head rather than playing two);
    and a hum is built on the tone's pitch an octave or two down, so where
    its partials meet the tone they meet it in tune, not a few hertz off. ── */
 const BED_GROUPS = [
@@ -3090,6 +3094,8 @@ const BED_SOUNDS = [
   { id: 'wind',   group: 'nature', label: 'Wind',   secs: 30, rate: 16000 },
   { id: 'fire',   group: 'nature', label: 'Fire',   secs: 20, rate: 24000 },
   { id: 'night',  group: 'nature', label: 'Night crickets', secs: 24, rate: 16000 },
+  { id: 'dreampad', group: 'hum', label: 'Dream pad',   secs: 32, rate: 16000, tuned: true },
+  { id: 'drift8d',  group: 'hum', label: '8D drift',    secs: 32, rate: 16000, tuned: true },
   { id: 'drone',  group: 'hum', label: 'Deep drone',    secs: 30, rate: 16000, tuned: true },
   { id: 'voice',  group: 'hum', label: 'Voice hum',     secs: 30, rate: 16000, tuned: true },
   { id: 'bowl',   group: 'hum', label: 'Resonant bowl', secs: 30, rate: 16000, tuned: true },
@@ -3400,6 +3406,102 @@ function renderBed(id, ctxRate, carrier = 200) {
     },
   };
 
+  /* ── Pads ── the warm, slowly breathing chord beds that sleep and focus
+     apps are built on (BetterSleep's "Spa Dreamscape", Endel's "8D
+     Odyssey"). Each note is a soft sawtooth with everything above a few
+     hundred hertz rolled away, played by a few slightly detuned voices —
+     the chorus that makes a pad glow — and its brightness drifts between
+     a darker and a lighter version of itself. */
+  const T = 2048;
+  const padTable = (f, cutoff) => {
+    const t = new Float32Array(T + 1);
+    for (let h = 1; h * f < Math.min(cutoff * 3, sr / 2.2); h++) {
+      const a = (1 / h) / (1 + ((h * f) / cutoff) ** 4);
+      for (let j = 0; j <= T; j++) t[j] += a * Math.sin(TAU * h * j / T);
+    }
+    return t;
+  };
+  /* One note into L (and R, panned) — `detune` in whole cycles per loop,
+     so every voice still closes on itself when the loop does. */
+  const addPadNote = (L, R, f, amp, { detune, pan, gain, env, bright }) => {
+    const dark = padTable(f, 420), lite = padTable(f, 1250);
+    detune.forEach((d, u) => {
+      const fu = f + d / secs, ph0 = rnd(), vg = gain?.[u] ?? 1;
+      const a = ((pan?.[u] ?? 0) + 1) * Math.PI / 4;
+      const gL = R ? Math.cos(a) : 1, gR = Math.sin(a);
+      for (let i = 0; i < len; i++) {
+        const ph = (ph0 + fu * i / sr) % 1, x = ph * T, j = x | 0, fr = x - j;
+        const b = bright(i);
+        const v = (dark[j] + (dark[j + 1] - dark[j]) * fr) * (1 - b) + (lite[j] + (lite[j + 1] - lite[j]) * fr) * b;
+        const sm = v * amp * vg * env(i);
+        L[i] += sm * gL;
+        if (R) R[i] += sm * gR;
+      }
+    });
+  };
+  /* A note's own slow breath: a whole number of swells per loop, each note
+     on its own phase so the chord shimmers rather than pumping together. */
+  const breathe = (cycles, depth) => {
+    const ph = rnd() * TAU, w = wander([1, 3]);
+    return ctl(t => 1 - depth * (0.5 + 0.5 * Math.sin(TAU * cycles * t + ph)) * (0.6 + 0.4 * w(t)));
+  };
+  const pads = {
+    /* Root, fifth and octaves on the tone's own pitch — the open,
+       glowing chord of a spa track (BetterSleep's sits on B3–B5, energy
+       almost all between 120 and 500 Hz) — chorus voices per note thrown
+       wide across the stereo field, each note breathing on a 4–8 s swell. */
+    dreampad() {
+      const L = new Float32Array(len), R = new Float32Array(len);
+      const brightF = wander([1, 2, 3]);
+      const br = ctl(t => 0.15 + 0.45 * brightF(t));
+      [[2, 1], [3, 0.5], [4, 0.62], [6, 0.26], [8, 0.14]].forEach(([r, amp], n) => {
+        addPadNote(L, R, q(mid * r), amp, {
+          detune: [0, 7, -11], pan: [0, -0.95, 0.95], gain: [0.55, 1, 1],
+          env: breathe([8, 6, 5, 4, 7][n], 0.35), bright: br,
+        });
+      });
+      return { left: L, right: R };
+    },
+    /* A darker minor-seventh pad that circles the head, the way "8D"
+       audio does: one sound, moved — louder in the near ear, and reaching
+       the far ear a fraction of a millisecond later, which is what makes
+       it feel like it travels through your head rather than just sliding
+       left and right. One orbit every 2–3 s, wavering so it never quite
+       repeats — still well under once a second, so not a rhythm. */
+    drift8d() {
+      const M = new Float32Array(len);
+      const brightF = wander([1, 2]);
+      const br = ctl(t => 0.1 + 0.35 * brightF(t));
+      /* Endel's sits around 185 Hz with three quarters of its energy
+         between 120 and 250 Hz: weight on the tone's pitch, the fifth
+         below for warmth, and the minor seventh and third voiced up high.
+         No two notes closer than 50 Hz — two notes N Hz apart flutter at
+         N Hz, and a minor third down here (200 against 240) would put a
+         40 Hz flutter right on top of the Gamma beat. */
+      [[1, 0.3], [3 / 2, 0.7], [2, 1], [3, 0.55], [18 / 5, 0.42], [24 / 5, 0.3]].forEach(([r, amp], n) => {
+        addPadNote(M, null, q(mid * r), amp, {
+          detune: [0, 5, -8], env: breathe([3, 5, 2, 4, 6, 5][n], 0.4), bright: br,
+        });
+      });
+      const L = new Float32Array(len), R = new Float32Array(len);
+      const wob = rnd() * TAU;
+      const az = ctl(t => Math.sin(TAU * 12 * t + 0.55 * Math.sin(TAU * 3 * t + wob)));      // -1 left … +1 right
+      const front = ctl(t => Math.cos(TAU * 12 * t + 0.55 * Math.sin(TAU * 3 * t + wob)));
+      const ITD = 0.00066 * sr;   // the most a sound can arrive late at the far ear
+      const read = (pos) => {
+        const p = ((pos % len) + len) % len, j = Math.floor(p), fr = p - j;
+        return M[j] + (M[(j + 1) % len] - M[j]) * fr;
+      };
+      for (let i = 0; i < len; i++) {
+        const x = az(i), p = 0.5 + 0.45 * x;
+        const behind = 0.86 + 0.14 * front(i);                  // a touch quieter passing behind
+        L[i] = read(i - Math.max(0,  x) * ITD) * Math.cos(p * Math.PI / 2) * behind;
+        R[i] = read(i - Math.max(0, -x) * ITD) * Math.sin(p * Math.PI / 2) * behind;
+      }
+      return { left: L, right: R };
+    },
+  };
+
   const shared = {};
   let left, right;
   if (id === 'brown' || id === 'pink' || id === 'white') {
@@ -3407,6 +3509,8 @@ function renderBed(id, ctxRate, carrier = 200) {
     left = gen(); right = gen();
   } else if (nature[id]) {
     left = nature[id](0, shared); right = nature[id](1, shared);
+  } else if (pads[id]) {
+    ({ left, right } = pads[id]());
   } else if (id === 'fan') {
     const motor = hums.fan();
     const air = () => lowpass(noisePink(), 1600, 2);
