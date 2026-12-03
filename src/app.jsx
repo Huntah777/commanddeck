@@ -4234,9 +4234,6 @@ function App() {
         {state.ui.view === 'goals'  && <GoalsView state={state} setState={setState}/>}
         {state.ui.view === 'shorts' && <ShortsView state={state} setState={setState} onExit={() => setView('today')}/>}
       </main>
-      <footer className="text-center pb-8 text-xs text-ink-500 font-mono tracking-wide">
-        MADINAH · COMMAND DECK · v1.1 · {Sync.configured() ? 'cloudflare d1' : 'local only'}
-      </footer>
       {setupOpen && <TokenSetupModal current={Sync.getToken()} onClose={()=>setSetupOpen(false)} onSubmit={connectWithToken}/>}
       {!cafeOn && background?.source === 'unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
     </div>
