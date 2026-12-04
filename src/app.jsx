@@ -11538,12 +11538,16 @@ const SHORTS_COUNTDOWN = 3;
 /* ── Beats under Motivation ─────────────────────────────────────────
    The same engine as the Beats tab, started and tuned from inside the
    player, so a session of videos can run over a beat chosen for the
-   mood. Four of the Beats presets, picked for taking things in rather
-   than for sleep or for deep work. While a video is playing with its
+   mood. Six of the Beats presets, picked for taking things in rather
+   than for sleep or for deep work: two theta, for the deep, reflective
+   state where affirmations and new beliefs are said to sink in best,
+   then alpha and beta for calm or energised listening. While a video is playing with its
    sound on, the beat ducks under the voice (Beats.duck) and comes back
    between videos; that can be switched off, and the choice is kept on
    this device. */
 const SHORTS_BEATS = [
+  { hz: 4,  why: 'Deep and still — rewire beliefs' },
+  { hz: 6,  why: 'Reflective — let affirmations land' },
   { hz: 8,  why: 'Relaxed and open — let it sink in' },
   { hz: 10, why: 'Calm, positive focus' },
   { hz: 14, why: 'Alert and attentive' },
