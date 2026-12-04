@@ -35,8 +35,14 @@ export const CHANNELS = [
   { id: 'UCIrn3pSjhCLp8xA7JXxi6Bw', name: 'Mulligan Brothers' },
   { id: 'UCgkKA7xEOoBQNpC5TJxPLiw', name: 'Ben Lionel Scott' },
   { id: 'UCbV60AGIHKz2xIGvbk0LLvg', name: 'Jay Shetty' },
-  { id: 'UCk2U-Oqn7RXf-ydPqfSxG5g', name: 'Mel Robbins' },
   { id: 'UCHCi9A9-ibkH3-fOw4GhZUg', name: 'Les Brown' },
+  /* Mindset and positive thinking. These three ids were taken from the
+     channel trackers (Social Counts, vidIQ), whose subscriber counts match
+     the official channels, not from YouTube itself — if one turns out to
+     be wrong or to have no Shorts, it simply contributes nothing. */
+  { id: 'UCJLMboBYME_CLEfwsduI0wQ', name: 'Tony Robbins' },
+  { id: 'UC1d28mrBqCQliL_N48tZZiw', name: 'Eric Thomas' },
+  { id: 'UCvxWyn4rfcI2H9APhfUIB1Q', name: 'Joel Osteen' },
   /* T.D. Jakes' church. His own talk-show channel posts no Shorts. */
   { id: 'UCjQbTcszB-gRhDByY9WhySw', name: 'T.D. Jakes · The Potter’s House',
     exclude: /\b(join us|bible study|symposium|livestream|live stream|service times?|register|tickets?|conference)\b/i },
