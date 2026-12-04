@@ -11558,9 +11558,10 @@ const readShortsDuck = () => { try { return localStorage.getItem(SHORTS_DUCK_KEY
 
 /* ── Affirmations ──────────────────────────────────────────────────
    Positive self-talk, spoken over the beat. Each one is said TO you
-   ("You are enough"), three times over, then on to the next. The voice is
-   Kokoro's Onyx (open-source TTS, Apache-2.0), rendered ahead of time
-   into /audio/affirmations/onyx/ by scripts/render-affirmations.py — no
+   ("You are enough"), three times over, then on to the next. The voices
+   are Kokoro's Onyx and Nicole (open-source TTS, Apache-2.0), rendered
+   ahead of time into /audio/affirmations/<voice>/ by
+   scripts/render-affirmations.py — no
    key, no service, cached for offline like the rest of the app. A clip
    that can't load falls back to the device's own voice (speechSynthesis).
    The beat ducks while the voice speaks, exactly as it does under a video. Theta (6 Hz) is the suggested beat: the slow,
@@ -11613,9 +11614,17 @@ const AFFIRM_SILENT_MS = 8000; /* no voice (muted, or none available): reading t
    than an <audio> element: fetch() goes through the service worker's
    cache like any asset, where a media element's range requests would not
    (Safari won't play a cached 200 in answer to a range request). */
-const AFFIRM_VOICE = 'onyx';
+const AFFIRM_VOICES = [
+  { id: 'onyx',   name: 'Onyx',   desc: 'Deep male voice' },
+  { id: 'nicole', name: 'Nicole', desc: 'Soft female voice' },
+];
+const AFFIRM_VOICE_KEY = 'cd.affirm.voice';
+const readAffirmVoice = () => {
+  try { const v = localStorage.getItem(AFFIRM_VOICE_KEY); return AFFIRM_VOICES.some(x => x.id === v) ? v : 'onyx'; }
+  catch { return 'onyx'; }
+};
 const affirmSlug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-const affirmUrl = (t, voice = AFFIRM_VOICE) => `/audio/affirmations/${voice}/${affirmSlug(t)}.mp3`;
+const affirmUrl = (t, voice = 'onyx') => `/audio/affirmations/${voice}/${affirmSlug(t)}.mp3`;
 
 const AffirmAudio = (() => {
   let ctx = null;
@@ -11681,6 +11690,8 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
   const [running, setRunning] = useState(false);   /* a tap starts it: audio needs a gesture on iOS */
   const [rep, setRep] = useState(0);               /* which of the three is being said (0-based) */
   const [speaking, setSpeaking] = useState(false);
+  const [voiceId, setVoiceId] = useState(readAffirmVoice);
+  const chooseVoice = (id) => { setVoiceId(id); try { localStorage.setItem(AFFIRM_VOICE_KEY, id); } catch {} };
   const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
   const text = AFFIRMATIONS[order[pos % order.length]];
   const step = (d) => { setPos(p => (p + d + order.length) % order.length); };
@@ -11694,7 +11705,7 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
     const wait = (ms, fn) => { timer = setTimeout(() => { if (live) fn(); }, ms); };
     if (muted) { wait(AFFIRM_SILENT_MS, () => step(1)); return () => { live = false; clearTimeout(timer); }; }
     let stop = null;
-    const url = affirmUrl(text);
+    const url = affirmUrl(text, voiceId);
     const say = (n) => {
       setRep(n);
       const started = () => { if (live) { setSpeaking(true); onSpeaking(true); } };
@@ -11722,9 +11733,9 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
     synth?.cancel();
     say(0);
     /* The next one, fetched behind this one, ready by the time it's done. */
-    AffirmAudio.preload(affirmUrl(AFFIRMATIONS[order[(pos + 1) % order.length]]));
+    AffirmAudio.preload(affirmUrl(AFFIRMATIONS[order[(pos + 1) % order.length]], voiceId));
     return () => { live = false; clearTimeout(timer); stop?.(); synth?.cancel(); onSpeaking(false); };
-  }, [running, pos, muted]);
+  }, [running, pos, muted, voiceId]);
 
   return (
     <div data-testid="affirmations" className="h-full flex flex-col items-center justify-center px-8 text-center"
@@ -11746,7 +11757,18 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
           {pos + 1} / {order.length}
         </p>
       </div>
-      <div className="mt-10 flex items-center gap-4">
+      <div role="radiogroup" aria-label="Voice" className="mt-8 flex rounded-full p-1" style={{ background: 'rgba(255,255,255,.08)' }}>
+        {AFFIRM_VOICES.map(v => (
+          <button key={v.id} role="radio" aria-checked={voiceId === v.id} onClick={() => chooseVoice(v.id)}
+            data-testid={`affirm-voice-${v.id}`} title={v.desc}
+            className="btn rounded-full px-4 py-1.5 text-[12px] font-semibold"
+            style={{ background: voiceId === v.id ? '#fff' : 'transparent', color: voiceId === v.id ? '#000' : 'rgba(255,255,255,.75)' }}>
+            {v.name}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-8 flex items-center gap-4">
         <button onClick={() => step(-1)} aria-label="Previous affirmation" data-testid="affirm-prev"
           className="btn w-12 h-12 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.1)' }}>
           <I.chev className="w-6 h-6" style={{ transform: 'rotate(90deg)' }}/>

@@ -588,12 +588,18 @@ test.describe('spoken affirmations', () => {
   const clips  = (page) => page.evaluate(() => window.__clips);
   const spoken = (page) => page.evaluate(() => window.__spoken);
 
-  test('every affirmation has its rendered clip', async ({ page }) => {
+  test('every affirmation has its rendered clip, in every voice', async ({ page }) => {
     await boot(page);
-    const urls = await page.evaluate(() => AFFIRMATIONS.map(t => affirmUrl(t)));
-    expect(urls.length).toBeGreaterThan(30);
-    expect(new Set(urls).size).toBe(urls.length);
-    for (const u of urls) expect(existsSync(join(process.cwd(), u)), u).toBe(true);
+    const voices = await page.evaluate(() => AFFIRM_VOICES.map(v => v.id));
+    expect(voices).toEqual(['onyx', 'nicole']);
+    let urls = [];
+    for (const v of voices) {
+      const vs = await page.evaluate((v) => AFFIRMATIONS.map(t => affirmUrl(t, v)), v);
+      expect(vs.length).toBeGreaterThan(30);
+      expect(new Set(vs).size).toBe(vs.length);
+      for (const u of vs) expect(existsSync(join(process.cwd(), u)), u).toBe(true);
+      urls = urls.concat(vs);
+    }
     /* And a real one decodes: a few seconds of speech. */
     const secs = await page.evaluate(async (u) => {
       const ab = await (await fetch(u)).arrayBuffer();
@@ -637,6 +643,28 @@ test.describe('spoken affirmations', () => {
 
     await page.getByTestId('shorts-affirm').click();                        // back to the videos
     await expect(page.getByTestId('short-player')).toHaveCount(1);
+  });
+
+  test('Nicole: the other voice, remembered on this device', async ({ page }) => {
+    const fetched = await setup(page);
+    await page.getByTestId('shorts-affirm').click();
+    await expect(page.getByTestId('affirm-voice-onyx')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('affirm-voice-nicole').click();
+    await page.getByTestId('affirm-toggle').click();
+    await expect.poll(() => clips(page)).toBe(1);
+    expect(fetched[0]).toMatch(/^\/audio\/affirmations\/nicole\//);
+    expect(await page.evaluate(() => localStorage.getItem('cd.affirm.voice'))).toBe('nicole');
+
+    /* Switching mid-way starts the affirmation again in the new voice. */
+    await page.getByTestId('affirm-voice-onyx').click();
+    await expect.poll(() => fetched.some(u => u.includes('/onyx/'))).toBe(true);
+    await expect(page.getByTestId('affirmation-repeats')).toHaveAttribute('data-rep', '1');
+
+    await page.getByTestId('affirm-voice-nicole').click();
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0);
+    await page.getByTestId('shorts-affirm').click();
+    await expect(page.getByTestId('affirm-voice-nicole')).toHaveAttribute('aria-checked', 'true');
   });
 
   test('a clip that won\'t load falls back to the device\'s voice', async ({ page }) => {
