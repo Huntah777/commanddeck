@@ -11556,6 +11556,148 @@ const SHORTS_BEATS = [
 const SHORTS_DUCK_KEY = 'cd.shorts.duck';
 const readShortsDuck = () => { try { return localStorage.getItem(SHORTS_DUCK_KEY) !== '0'; } catch { return true; } };
 
+/* ── Affirmations ──────────────────────────────────────────────────
+   Positive self-talk, spoken over the beat. Each one is said TO you
+   ("You are enough") by the device's own voice, then shown in the first
+   person ("I am enough") for you to say back — hearing it, then owning it.
+   Speech is the browser's (speechSynthesis): nothing is downloaded and it
+   works offline. The beat ducks while the voice speaks, exactly as it
+   does under a video. Theta (6 Hz) is the suggested beat: the slow,
+   reflective state is the one these are meant to sink into. */
+const AFFIRMATIONS = [
+  ['You are enough, exactly as you are.', 'I am enough, exactly as I am.'],
+  ['You are capable of far more than you know.', 'I am capable of far more than I know.'],
+  ['You are doing well. Keep going.', 'I am doing well. I keep going.'],
+  ['You deserve good things, and they are coming to you.', 'I deserve good things, and they are coming to me.'],
+  ['You are disciplined. You do what you said you would do.', 'I am disciplined. I do what I said I would do.'],
+  ['You are getting stronger every single day.', 'I am getting stronger every single day.'],
+  ['You have everything you need to succeed.', 'I have everything I need to succeed.'],
+  ['You are calm, focused and in control.', 'I am calm, focused and in control.'],
+  ['You learn from every setback, and it makes you better.', 'I learn from every setback, and it makes me better.'],
+  ['You are worthy of respect — starting with your own.', 'I am worthy of respect — starting with my own.'],
+  ['You finish what you start.', 'I finish what I start.'],
+  ['Your past does not define you. Your choices today do.', 'My past does not define me. My choices today do.'],
+  ['You are proud of how far you have come.', 'I am proud of how far I have come.'],
+  ['You are a good person, and the people around you are lucky to have you.', 'I am a good person, and the people around me are lucky to have me.'],
+  ['You are confident in who you are.', 'I am confident in who I am.'],
+  ['You can do hard things. You have done them before.', 'I can do hard things. I have done them before.'],
+  ['Success comes naturally to you, because you put in the work.', 'Success comes naturally to me, because I put in the work.'],
+  ['You are grateful for today, and for everything it brings.', 'I am grateful for today, and for everything it brings.'],
+  ['You let go of what you cannot control.', 'I let go of what I cannot control.'],
+  ['Your mind is clear, and your heart is at peace.', 'My mind is clear, and my heart is at peace.'],
+  ['You are becoming the best version of yourself.', 'I am becoming the best version of myself.'],
+  ['You choose progress over perfection.', 'I choose progress over perfection.'],
+  ['You are allowed to be proud of yourself.', 'I am allowed to be proud of myself.'],
+  ['Your effort is never wasted.', 'My effort is never wasted.'],
+  ['You attract good people and good opportunities.', 'I attract good people and good opportunities.'],
+  ['You are resilient. Nothing keeps you down for long.', 'I am resilient. Nothing keeps me down for long.'],
+  ['You speak to yourself with kindness.', 'I speak to myself with kindness.'],
+  ['You are focused on what matters most.', 'I am focused on what matters most.'],
+  ['You trust yourself to make good decisions.', 'I trust myself to make good decisions.'],
+  ['You have a purpose, and you are living it.', 'I have a purpose, and I am living it.'],
+  ['You are healthy, energetic and full of life.', 'I am healthy, energetic and full of life.'],
+  ['Every day, in every way, you are getting better and better.', 'Every day, in every way, I am getting better and better.'],
+  ['You are not behind. You are exactly where you need to be.', 'I am not behind. I am exactly where I need to be.'],
+  ['You are loved, and you are valued.', 'I am loved, and I am valued.'],
+  ['You show up, even when it is hard. That is who you are.', 'I show up, even when it is hard. That is who I am.'],
+  ['You are built for this.', 'I am built for this.'],
+];
+const AFFIRM_GAP_MS = 6000;   /* after the voice: time to say it back */
+const AFFIRM_SILENT_MS = 8000; /* no voice (muted, or none available): reading time */
+
+/* The best English voice on offer: a natural/enhanced one if the device
+   has it, British first. */
+const pickVoice = () => {
+  const vs = (window.speechSynthesis?.getVoices?.() || []).filter(v => /^en(-|_|$)/i.test(v.lang));
+  const score = (v) => (/natural|enhanced|premium|neural/i.test(v.name) ? 4 : 0)
+    + (/en[-_]GB/i.test(v.lang) ? 2 : 0) + (/google/i.test(v.name) ? 1 : 0) + (v.localService ? 0.5 : 0);
+  return vs.sort((a, b) => score(b) - score(a))[0] || null;
+};
+
+const shuffled = (n) => {
+  const a = [...Array(n).keys()];
+  for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+
+function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
+  const [order] = useState(() => shuffled(AFFIRMATIONS.length));
+  const [pos, setPos] = useState(0);
+  const [running, setRunning] = useState(false);   /* a tap starts it: speech needs a gesture on iOS */
+  const [phase, setPhase] = useState('idle');      /* 'speaking' | 'echo' */
+  const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
+  const [you, me] = AFFIRMATIONS[order[pos % order.length]];
+  const step = (d) => { setPos(p => (p + d + order.length) % order.length); };
+
+  useEffect(() => {
+    if (!running) { synth?.cancel(); onSpeaking(false); setPhase('idle'); return; }
+    let live = true, timer = null;
+    const after = (ms) => { timer = setTimeout(() => { if (live) step(1); }, ms); };
+    if (synth && !muted) {
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(you);
+      const v = pickVoice();
+      if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
+      u.rate = 0.88; u.pitch = 1;
+      u.onstart = () => { if (live) { setPhase('speaking'); onSpeaking(true); } };
+      const done = () => { if (!live) return; onSpeaking(false); setPhase('echo'); after(AFFIRM_GAP_MS); };
+      u.onend = done; u.onerror = done;
+      setPhase('speaking');
+      synth.speak(u);
+    } else {
+      setPhase('echo');
+      after(AFFIRM_SILENT_MS);
+    }
+    return () => { live = false; clearTimeout(timer); synth?.cancel(); onSpeaking(false); };
+  }, [running, pos, muted]);
+
+  return (
+    <div data-testid="affirmations" className="h-full flex flex-col items-center justify-center px-8 text-center"
+      style={{ background: 'radial-gradient(ellipse at 50% 40%, rgba(16,185,129,.18), transparent 65%), #000' }}>
+      <div className="max-w-xl">
+        <p data-testid="affirmation-you" className="text-[13px] tracking-wide text-white/60 mb-4 min-h-[1.25rem]">
+          {running && phase === 'speaking' ? you : running ? 'Say it back:' : ''}
+        </p>
+        <p data-testid="affirmation" className="text-[28px] md:text-[36px] font-semibold leading-tight"
+          style={{ transition: 'opacity .6s', opacity: running && phase === 'speaking' ? 0.35 : 1 }}>
+          {me}
+        </p>
+        <p className="mt-6 text-[11px] font-mono text-white/40 tabular-nums" data-testid="affirmation-position">
+          {pos + 1} / {order.length}
+        </p>
+      </div>
+
+      <div className="mt-10 flex items-center gap-4">
+        <button onClick={() => step(-1)} aria-label="Previous affirmation" data-testid="affirm-prev"
+          className="btn w-12 h-12 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.1)' }}>
+          <I.chev className="w-6 h-6" style={{ transform: 'rotate(90deg)' }}/>
+        </button>
+        <button onClick={() => setRunning(r => !r)} data-testid="affirm-toggle"
+          aria-label={running ? 'Pause affirmations' : 'Play affirmations'}
+          className="btn rounded-full grid place-items-center"
+          style={{ width: 84, height: 84, background: '#fff', color: '#000' }}>
+          {running
+            ? <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+            : <svg viewBox="0 0 24 24" width="38" height="38" fill="currentColor" aria-hidden="true" style={{ marginLeft: 5 }}><path d="M7 4.5v15l13-7.5z"/></svg>}
+        </button>
+        <button onClick={() => step(1)} aria-label="Next affirmation" data-testid="affirm-next"
+          className="btn w-12 h-12 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.1)' }}>
+          <I.chev className="w-6 h-6" style={{ transform: 'rotate(-90deg)' }}/>
+        </button>
+      </div>
+
+      {!beatsPlaying && (
+        <button onClick={() => { Beats.set({ beat: 6 }); Beats.start(); }} data-testid="affirm-theta"
+          className="btn mt-8 flex items-center gap-2 rounded-full px-4 py-2 text-[12px] font-semibold"
+          style={{ background: 'rgba(16,185,129,.18)', color: '#10b981', border: '1px solid rgba(16,185,129,.45)' }}>
+          <I.headphones className="w-4 h-4"/> Play under a 6 Hz theta beat
+        </button>
+      )}
+      {!synth && <p className="mt-6 text-[11px] text-white/50">This browser can’t speak — read each one aloud yourself.</p>}
+    </div>
+  );
+}
+
 function ShortsBeatsPanel({ duckOn, onDuck, onClose }) {
   const { playing, suspended, cfg } = useBeats();
   const band = beatBand(cfg.beat);
@@ -11603,7 +11745,7 @@ function ShortsBeatsPanel({ duckOn, onDuck, onClose }) {
       <label className="mt-3 flex items-start gap-2.5 text-[12px] text-white/80 cursor-pointer">
         <input type="checkbox" checked={duckOn} onChange={e => onDuck(e.target.checked)} data-testid="shorts-beats-duck"
           className="mt-0.5 accent-white"/>
-        <span>Lower the beat while a video is talking<span className="block text-white/50">It comes back up between videos.</span></span>
+        <span>Lower the beat while a video or affirmation is speaking<span className="block text-white/50">It comes back up in between.</span></span>
       </label>
     </div>
   );
@@ -11642,6 +11784,9 @@ function ShortsView({ state, setState, onExit }) {
   const [beatsOpen, setBeatsOpen] = useState(false);
   const [duckOn, setDuckOn] = useState(readShortsDuck);
   const [talking, setTalking] = useState(false);
+  /* Videos, or spoken affirmations. */
+  const [mode, setMode] = useState('videos');
+  const switchMode = (m) => { setTalking(false); setMode(m); };
   const changeDuck = (on) => { setDuckOn(on); try { localStorage.setItem(SHORTS_DUCK_KEY, on ? '1' : '0'); } catch {} };
   useEffect(() => { Beats.duck(duckOn && talking && !muted); }, [duckOn, talking, muted]);
   /* Leaving Motivation hands the beat back at full level. */
@@ -11716,19 +11861,25 @@ function ShortsView({ state, setState, onExit }) {
             style={{ background: 'rgba(0,0,0,.5)', backdropFilter: 'blur(8px)' }}>
             <I.chev className="w-5 h-5" style={{ transform: 'rotate(90deg)' }}/>
           </button>
-          <button onClick={() => { setSkip(new Set()); setActive(0); load(true); }} aria-label="Refresh motivation"
+          {mode === 'videos' && <button onClick={() => { setSkip(new Set()); setActive(0); load(true); }} aria-label="Refresh motivation"
             title="Fetch the latest from the channels" data-testid="shorts-refresh"
             className="btn w-11 h-11 rounded-full flex items-center justify-center"
             style={{ background: 'rgba(0,0,0,.5)', backdropFilter: 'blur(8px)' }}>
             <I.refresh className="w-5 h-5"/>
-          </button>
+          </button>}
         </div>
         <div className="pointer-events-auto flex items-center gap-2">
-          <button onClick={() => { setSavedOnly(o => !o); setActive(0); }} aria-pressed={savedOnly}
+          {mode === 'videos' && <button onClick={() => { setSavedOnly(o => !o); setActive(0); }} aria-pressed={savedOnly}
             aria-label={savedOnly ? 'Show all videos' : 'Show saved videos'} data-testid="shorts-saved-toggle"
             className="btn h-11 min-w-11 px-3 rounded-full flex items-center justify-center gap-1.5 text-[13px] font-semibold tabular-nums"
             style={{ background: savedOnly ? '#f3d27a' : 'rgba(0,0,0,.5)', color: savedOnly ? '#000' : '#fff', backdropFilter: 'blur(8px)' }}>
             <I.bookmark filled={savedOnly} className="w-5 h-5"/>{savedVideos.length > 0 && savedVideos.length}
+          </button>}
+          <button onClick={() => switchMode(mode === 'affirm' ? 'videos' : 'affirm')} aria-pressed={mode === 'affirm'}
+            data-testid="shorts-affirm" aria-label={mode === 'affirm' ? 'Back to videos' : 'Affirmations'} title="Affirmations"
+            className="btn h-11 min-w-11 px-3 rounded-full flex items-center justify-center gap-1.5 text-[13px] font-semibold"
+            style={{ background: mode === 'affirm' ? '#10b981' : 'rgba(0,0,0,.5)', color: mode === 'affirm' ? '#000' : '#fff', backdropFilter: 'blur(8px)' }}>
+            <I.star className="w-5 h-5"/><span className="hidden sm:inline">Affirmations</span>
           </button>
           <button onClick={() => setBeatsOpen(o => !o)} aria-expanded={beatsOpen} data-testid="shorts-beats"
             aria-label={beats.playing ? `Binaural beats: ${fmtHz(beats.cfg.beat)} playing` : 'Binaural beats'}
@@ -11747,7 +11898,9 @@ function ShortsView({ state, setState, onExit }) {
       </div>
       {beatsOpen && <ShortsBeatsPanel duckOn={duckOn} onDuck={changeDuck} onClose={() => setBeatsOpen(false)}/>}
 
-        {!savedOnly && shorts === null ? (
+        {mode === 'affirm' ? (
+          <AffirmationsPlayer muted={muted} onSpeaking={setTalking} beatsPlaying={beats.playing}/>
+        ) : !savedOnly && shorts === null ? (
           <div className="h-full grid place-items-center text-sm text-white/70" data-testid="shorts-loading">Loading…</div>
         ) : !feed.length ? (
           savedOnly ? (

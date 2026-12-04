@@ -536,3 +536,67 @@ test.describe('binaural beats under the videos', () => {
     expect((await engine(page)).ducked).toBe(false);
   });
 });
+
+/* Affirmations: said to you by the device's voice, shown back in the
+   first person, over the beat — which ducks while the voice speaks. The
+   browser's speech is replaced with a stand-in that records what it was
+   asked to say and takes 400 ms to say it. */
+test.describe('spoken affirmations', () => {
+  const engine = (page) => page.evaluate(() => Beats.inspect());
+  const fakeSpeech = (page) => page.addInitScript(() => {
+    window.__spoken = [];
+    let current = null;
+    /* A getter on the real window, so define over it rather than assign. */
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+      getVoices: () => [],
+      speak(u) {
+        current = u; window.__spoken.push(u.text);
+        setTimeout(() => current === u && u.onstart?.(), 20);
+        setTimeout(() => { if (current === u) { current = null; u.onend?.(); } }, 400);
+      },
+      cancel() { current = null; },
+    } });
+  });
+
+  test('speaks "you are…", shows "I am…", and ducks the beat only while speaking', async ({ page }) => {
+    await fakeSpeech(page);
+    await boot(page);
+    await page.getByTestId('shorts-affirm').click();
+    await expect(page.getByTestId('affirmations')).toBeVisible();
+    await expect(page.getByTestId('short-player')).toHaveCount(0);      // no video under it
+
+    await page.getByTestId('affirm-theta').click();
+    await expect.poll(async () => { const e = await engine(page); return e.playing && e.right - e.left; }).toBe(6);
+    await expect(page.getByTestId('affirm-theta')).toHaveCount(0);
+
+    await page.getByTestId('affirm-toggle').click();
+    await expect.poll(() => page.evaluate(() => window.__spoken.length)).toBe(1);
+    const said = await page.evaluate(() => window.__spoken[0]);
+    expect(said).toMatch(/\b(You|Your)\b/);
+    expect(await page.getByTestId('affirmation').textContent()).toMatch(/\b(I|My)\b/);
+    await expect.poll(async () => (await engine(page)).ducked).toBe(true);
+    await expect.poll(async () => (await engine(page)).ducked).toBe(false);   // finished speaking
+    await expect(page.getByTestId('affirmation-you')).toHaveText('Say it back:');
+
+    await page.getByTestId('affirm-next').click();
+    await expect.poll(() => page.evaluate(() => window.__spoken.length)).toBe(2);
+    await expect(page.getByTestId('affirmation-position')).toContainText('2 /');
+
+    await page.getByTestId('affirm-toggle').click();                       // pause
+    await expect.poll(async () => (await engine(page)).ducked).toBe(false);
+
+    await page.getByTestId('shorts-affirm').click();                       // back to the videos
+    await expect(page.getByTestId('short-player')).toHaveCount(1);
+  });
+
+  test('muted, nothing is spoken and the beat stays up', async ({ page }) => {
+    await fakeSpeech(page);
+    await boot(page);
+    await page.getByRole('button', { name: 'Mute' }).click();
+    await page.getByTestId('shorts-affirm').click();
+    await page.getByTestId('affirm-toggle').click();
+    await expect(page.getByTestId('affirmation-you')).toHaveText('Say it back:');
+    expect(await page.evaluate(() => window.__spoken.length)).toBe(0);
+    expect((await engine(page)).ducked).toBe(false);
+  });
+});
