@@ -284,6 +284,9 @@ const I = {
   mute:    (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/></svg>,
   flag:    (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>,
   shield:  (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/></svg>,
+  cloud:   (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M17.5 19H8a5 5 0 1 1 .9-9.9A6 6 0 0 1 20 11.5 3.75 3.75 0 0 1 17.5 19z"/></svg>,
+  cloudDown: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17.5A4.5 4.5 0 0 1 8 8.6 6 6 0 0 1 19.5 10.5 3.5 3.5 0 0 1 18 17.5"/><path d="M12 12v8"/><path d="m9 17 3 3 3-3"/></svg>,
+  cloudUp: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17.5A4.5 4.5 0 0 1 8 8.6 6 6 0 0 1 19.5 10.5 3.5 3.5 0 0 1 18 17.5"/><path d="M12 20v-8"/><path d="m9 15 3-3 3 3"/></svg>,
   scissors: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>,
   headphones: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>,
   sliders: (p={}) => <svg {...p} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2.2" fill="var(--s0,#0a0a0b)"/><circle cx="15" cy="12" r="2.2" fill="var(--s0,#0a0a0b)"/><circle cx="8" cy="18" r="2.2" fill="var(--s0,#0a0a0b)"/></svg>,
@@ -2127,6 +2130,10 @@ const SEED = () => ({
      channel, long?, modifiedAt }. A collection like goals: it syncs per item
      and an un-bookmark is a tombstone. */
   savedVideos: [],
+  /* musicTracks: the details of "Your music" (Beats) — { id, name, size,
+     type, added, loop: {start,end,xfade}|null, cloud (audio is in R2),
+     modifiedAt }. The audio itself is in R2 and IndexedDB — see MusicStore. */
+  musicTracks: [],
   /* people: who a task concerns, and how much that raises its
      importance. The weight is policy — it is applied by code, never
      judged by the model. See functions/api/parse.js.
@@ -2188,7 +2195,7 @@ const tomb = (s, ...ids) => ({
 /* Bulk replacements (wipe, import) delete by omission — diff the id sets and
    tombstone whatever the replacement dropped, so the removal actually syncs
    instead of the old items merging straight back in. */
-const COLLECTIONS = ['habits', 'tasks', 'lists', 'blocks', 'goals', 'people', 'savedVideos'];
+const COLLECTIONS = ['habits', 'tasks', 'lists', 'blocks', 'goals', 'people', 'savedVideos', 'musicTracks'];
 const tombMissing = (prev, next) => {
   const gone = [];
   for (const key of COLLECTIONS) {
@@ -3612,21 +3619,38 @@ const canPlayMusic = (blob) => new Promise((resolve) => {
   el.onerror = () => finish(false);
   el.src = url;
 });
-/* Two object stores, and the split is the point.
+/* ── Your music: where things live ─────────────────────────────────
+   The track's DETAILS (name, type, size, loop points, whether its audio
+   has reached the server) are a synced collection, state.musicTracks,
+   merged per item like everything else — so a loop cut on the phone is
+   the loop on the laptop.
 
-   `tracks` holds the audio, written exactly once — when the file is added —
-   and never written again. Safari loses a Blob that has been read out of
-   IndexedDB and put back (WebKit bug 235687: "Blobs retrieved from
-   IndexedDB and re-saved causes WebkitBlobResource error 1"), so a record
-   that carries the audio must not be re-saved, ever. Saving a loop used to
-   do exactly that, and on an iPhone the track's audio was gone afterwards.
+   The AUDIO is far too big for the synced state. It lives in R2
+   (functions/api/music/[id].js) so other devices can fetch it, and in
+   this device's IndexedDB so it plays offline:
 
-   `meta` holds everything that changes — name, loop points, waveform
-   peaks — and every edit writes only there.
+   `tracks` holds the audio, written exactly once per track — when it is
+   added here, or downloaded here — and never written again. Safari loses
+   a Blob that has been read out of IndexedDB and put back (WebKit bug
+   235687, "Blobs retrieved from IndexedDB and re-saved causes
+   WebkitBlobResource error 1"); saving a loop by rewriting the record used
+   to cost the track its audio on an iPhone.
 
-   Version 1 kept everything in `tracks`. Those tracks are given a `meta`
-   entry the first time they are listed, copied out of the old record
-   without writing that record back. */
+   `meta` holds what only this device needs: the waveform peaks drawn by
+   the loop editor. It also still carries the details of tracks added
+   before music synced, which are moved into state.musicTracks the first
+   time this device sees its state.
+
+   The store is told about the state by the app (attach) and writes back
+   through the app's setState, so its changes sync like any other edit. */
+const MUSIC_ENDPOINT = '/api/music/';
+const MUSIC_SYNC_MAX = 95 * 1024 * 1024;   // what the server will take — see functions/api/music/[id].js
+const MUSIC_TYPES = { mp3: 'audio/mpeg', m4a: 'audio/mp4', m4b: 'audio/mp4', aac: 'audio/aac', mp4: 'video/mp4', m4v: 'video/mp4',
+  mov: 'video/quicktime', wav: 'audio/wav', aif: 'audio/aiff', aiff: 'audio/aiff', caf: 'audio/x-caf', ogg: 'audio/ogg', oga: 'audio/ogg',
+  opus: 'audio/ogg', flac: 'audio/flac', webm: 'audio/webm', weba: 'audio/webm', '3gp': 'video/3gpp' };
+/* Phones often hand over a file with no type at all; the name will do. */
+const musicType = (f) => (/^(audio|video)\//.test(f.type || '') ? f.type : MUSIC_TYPES[(f.name || '').split('.').pop().toLowerCase()] || 'audio/mpeg');
+
 const MusicStore = (() => {
   const DB = 'madinah_music', TRACKS = 'tracks', META = 'meta';
   let dbp = null;
@@ -3640,8 +3664,6 @@ const MusicStore = (() => {
     r.onsuccess = () => res(r.result);
     r.onerror = () => { dbp = null; rej(r.error); };
   }));
-  /* One transaction over `stores`; fn gets the object stores by name and
-     returns a request (or nothing) whose result is resolved. */
   const tx = async (stores, mode, fn) => {
     const d = await db();
     return new Promise((res, rej) => {
@@ -3653,65 +3675,167 @@ const MusicStore = (() => {
       t.onabort = () => rej(t.error);
     });
   };
-  const metaOf = (rec) => ({
-    id: rec.id, name: rec.name, size: rec.size, type: rec.type, added: rec.added,
-    loop: rec.loop || null, peaks: rec.peaks || null,
-  });
+
+  let synced = [], deleted = {}, setStateRef = null;
+  let local = new Set();                 // ids whose audio is on this device
+  const status = new Map();              // id → uploading | downloading | upload-failed | download-failed | too-big
+  let noServer = false;                  // the server has no bucket bound (501)
   const subs = new Set();
   const changed = () => subs.forEach(fn => fn());
-  return {
-    async list() {
-      const [metas, keys] = await Promise.all([
-        tx(META, 'readonly', s => s[META].getAll()),
-        tx(TRACKS, 'readonly', s => s[TRACKS].getAllKeys()),
-      ]);
-      const byId = new Map((metas || []).map(m => [m.id, m]));
-      /* A track from before the split: copy its details into `meta`. */
-      for (const id of keys || []) {
-        if (byId.has(id)) continue;
-        const old = await tx(TRACKS, 'readonly', s => s[TRACKS].get(id));
-        if (!old) continue;
-        const m = metaOf(old);
-        await tx(META, 'readwrite', s => s[META].put(m));
-        byId.set(id, m);
+
+  const writeState = (fn) => setStateRef && setStateRef(s => (s ? fn(s) : s));
+  const putItem = (item) => writeState(s => ({ ...s, musicTracks: [...(s.musicTracks || []).filter(x => x.id !== item.id), item] }));
+  const patchItem = (id, patch) => writeState(s => ({
+    ...s, musicTracks: (s.musicTracks || []).map(x => (x.id === id ? { ...x, ...patch, modifiedAt: Date.now() } : x)),
+  }));
+  const auth = () => ({ Authorization: `Bearer ${Sync.getToken()}` });
+  const dropLocal = (id) => tx([TRACKS, META], 'readwrite', s => { s[TRACKS].delete(id); s[META].delete(id); }).catch(() => {});
+
+  /* Upload anything this device holds that hasn't reached the server.
+     One at a time; a failure waits for the next reconcile or for the
+     device to come back online. */
+  let pumping = false;
+  const pump = async () => {
+    if (pumping || noServer || !Sync.configured()) return;
+    const next = synced.find(t => !t.cloud && local.has(t.id) && !status.has(t.id));
+    if (!next) return;
+    pumping = true;
+    status.set(next.id, 'uploading'); changed();
+    try {
+      const rec = await tx(TRACKS, 'readonly', s => s[TRACKS].get(next.id));
+      if (!rec?.blob) status.set(next.id, 'upload-failed');
+      else if (rec.blob.size > MUSIC_SYNC_MAX) status.set(next.id, 'too-big');
+      else {
+        const r = await fetch(MUSIC_ENDPOINT + next.id, {
+          method: 'PUT', headers: { ...auth(), 'Content-Type': next.type || 'audio/mpeg' }, body: rec.blob,
+        });
+        if (r.status === 501) { noServer = true; status.delete(next.id); }
+        else if (r.status === 413) status.set(next.id, 'too-big');
+        else if (!r.ok) status.set(next.id, 'upload-failed');
+        else { status.delete(next.id); patchItem(next.id, { cloud: true }); }
       }
-      return [...byId.values()].filter(m => (keys || []).includes(m.id))
-        .map(({ id, name, size, added, loop }) => ({ id, name, size, added, loop: loop || null }))
-        .sort((a, b) => a.added - b.added);
+    } catch { status.set(next.id, 'upload-failed'); }
+    pumping = false;
+    changed();
+    setTimeout(pump, 0);
+  };
+
+  const reconcile = async () => {
+    try { local = new Set(await tx(TRACKS, 'readonly', s => s[TRACKS].getAllKeys())); } catch { return; }
+    /* Deleted on another device: let go of the audio here too. */
+    for (const id of [...local]) {
+      if (deleted[id] && !synced.some(t => t.id === id)) { local.delete(id); dropLocal(id); }
+    }
+    /* Added here before music synced: its details join the synced list. */
+    const known = new Set(synced.map(t => t.id));
+    const orphans = [...local].filter(id => !known.has(id) && !deleted[id]);
+    if (orphans.length) {
+      const metas = await tx(META, 'readonly', s => s[META].getAll()).catch(() => []);
+      for (const id of orphans) {
+        const m = (metas || []).find(x => x.id === id) || await tx(TRACKS, 'readonly', s => s[TRACKS].get(id)).catch(() => null);
+        if (!m) continue;
+        putItem({ id, name: m.name || 'Track', size: m.size || m.blob?.size || 0, type: m.type || m.blob?.type || 'audio/mpeg',
+                  added: m.added || Date.now(), loop: m.loop || null, cloud: false, modifiedAt: Date.now() });
+      }
+    }
+    changed();
+    pump();
+  };
+
+  /* Bring the audio here from the server, once. */
+  const download = async (t) => {
+    status.set(t.id, 'downloading'); changed();
+    try {
+      const r = await fetch(MUSIC_ENDPOINT + t.id, { headers: auth() });
+      if (!r.ok) throw new Error(`HTTP_${r.status}`);
+      const blob = new Blob([await r.arrayBuffer()], { type: t.type || 'audio/mpeg' });
+      await tx(TRACKS, 'readwrite', s => s[TRACKS].put({ id: t.id, blob, added: t.added }));
+      local.add(t.id);
+      status.delete(t.id);
+      return blob;
+    } catch {
+      status.set(t.id, 'download-failed');
+      return null;
+    } finally { changed(); }
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      for (const [id, st] of status) if (st.endsWith('-failed')) status.delete(id);
+      changed(); pump();
+    });
+  }
+
+  return {
+    /* The app hands over each new state, and the setState to write with. */
+    attach(list, del, setState) {
+      setStateRef = setState;
+      synced = list || [];
+      deleted = del || {};
+      reconcile();
     },
+    /* The tracks, for the UI: details, plus where the audio is. */
+    list() {
+      return synced.map(t => ({
+        id: t.id, name: t.name, size: t.size, type: t.type, added: t.added, loop: t.loop || null, cloud: !!t.cloud,
+        local: local.has(t.id), status: status.get(t.id) || null,
+      })).sort((a, b) => a.added - b.added);
+    },
+    /* Is a bucket missing on the server? Then tracks stay where they were added. */
+    serverMissing: () => noServer && Sync.configured(),
     async add(file) {
       if (file.size > MUSIC_MAX_BYTES) throw new Error('TOO_BIG');
       const id = `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
       const name = file.name.replace(/\.[a-z0-9]{2,5}$/i, '').trim().slice(0, 40) || 'Track';
-      const m = { id, name, size: file.size, type: file.type, added: Date.now(), loop: null, peaks: null };
-      /* The one and only write of the audio. */
-      await tx([TRACKS, META], 'readwrite', s => { s[TRACKS].put({ id, blob: file, added: m.added }); s[META].put(m); });
+      const item = { id, name, size: file.size, type: musicType(file), added: Date.now(), loop: null, cloud: false, modifiedAt: Date.now() };
+      /* The one write of this audio on this device. */
+      await tx([TRACKS, META], 'readwrite', s => {
+        s[TRACKS].put({ id, blob: file, added: item.added });
+        s[META].put({ id, name, size: item.size, type: item.type, added: item.added });
+      });
+      local.add(id);
+      synced = [...synced.filter(x => x.id !== id), item];
+      putItem(item);
       changed();
+      pump();
       return id;
     },
-    async get(id) { return (await tx(TRACKS, 'readonly', s => s[TRACKS].get(id)))?.blob || null; },
-    /* The audio and the details together. Details from `meta`; a track
-       from before the split falls back to its old record. */
+    async get(id) { return (await this.getRecord(id))?.blob || null; },
+    /* Details and audio together, downloading the audio if this device
+       doesn't have it yet. */
     async getRecord(id) {
+      const t = synced.find(x => x.id === id);
       const [rec, m] = await Promise.all([
-        tx(TRACKS, 'readonly', s => s[TRACKS].get(id)),
-        tx(META, 'readonly', s => s[META].get(id)),
+        tx(TRACKS, 'readonly', s => s[TRACKS].get(id)).catch(() => null),
+        tx(META, 'readonly', s => s[META].get(id)).catch(() => null),
       ]);
-      if (!rec) return null;
-      return { ...metaOf(rec), ...(m || {}), blob: rec.blob };
+      let blob = rec?.blob || null;
+      if (!blob && t?.cloud && Sync.configured()) blob = await download(t);
+      if (!blob) return null;
+      return { ...(m || {}), ...(t || {}), peaks: m?.peaks || null, blob };
     },
-    /* Change a track's details — never its audio. */
+    /* Change a track's details — never its audio. Loop and name sync;
+       the waveform peaks stay on this device. */
     async update(id, patch) {
-      const [rec, m] = await Promise.all([
-        tx(TRACKS, 'readonly', s => s[TRACKS].get(id)),
-        tx(META, 'readonly', s => s[META].get(id)),
-      ]);
-      if (!rec) return;
-      const { blob, ...safe } = patch;                  // the audio is never rewritten
-      await tx(META, 'readwrite', s => s[META].put({ ...(m || metaOf(rec)), ...safe, id }));
+      const { blob, peaks, ...rest } = patch;
+      if (peaks !== undefined) {
+        const m = await tx(META, 'readonly', s => s[META].get(id)).catch(() => null);
+        await tx(META, 'readwrite', s => s[META].put({ ...(m || {}), id, peaks })).catch(() => {});
+      }
+      if (Object.keys(rest).length) {
+        synced = synced.map(x => (x.id === id ? { ...x, ...rest } : x));
+        patchItem(id, rest);
+      }
       changed();
     },
-    async remove(id) { await tx([TRACKS, META], 'readwrite', s => { s[TRACKS].delete(id); s[META].delete(id); }); changed(); },
+    async remove(id) {
+      synced = synced.filter(x => x.id !== id);
+      local.delete(id); status.delete(id);
+      writeState(s => tomb({ ...s, musicTracks: (s.musicTracks || []).filter(x => x.id !== id) }, id));
+      await dropLocal(id);
+      if (Sync.configured()) fetch(MUSIC_ENDPOINT + id, { method: 'DELETE', headers: auth() }).catch(() => {});
+      changed();
+    },
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
   };
 })();
@@ -3766,13 +3890,11 @@ const decodeAudio = (ctx, ab) => new Promise((res, rej) => {
 });
 
 function useMusicTracks() {
-  const [tracks, setTracks] = useState([]);
+  const [tracks, setTracks] = useState(() => MusicStore.list());
   useEffect(() => {
-    let live = true;
-    const load = () => MusicStore.list().then(t => { if (live) setTracks(t); }).catch(() => {});
+    const load = () => setTracks(MusicStore.list());
     load();
-    const off = MusicStore.subscribe(load);
-    return () => { live = false; off(); };
+    return MusicStore.subscribe(load);
   }, []);
   return tracks;
 }
@@ -4186,6 +4308,7 @@ function App() {
       pomodoroLogs: data?.pomodoroLogs || [],
       goals: data?.goals || [],
       savedVideos: data?.savedVideos || [],
+      musicTracks: data?.musicTracks || [],
       people: (data?.people || []).map(p => ({ aliases: [], weight: 3, ...p })),
       lists: (data?.lists || SEED().lists).map(l => ({ keywords: [], ...l })),
       habits: (data?.habits || SEED().habits).map(h => ({ reminder: null, icon: null, ...h })),
@@ -4531,6 +4654,12 @@ function App() {
      more to the point a session that ended while the app was shut needs
      settling on the way in, not once someone visits the Focus tab. */
   const pomo = usePomodoro(state, setState);
+
+  /* Your music's store follows the synced list of tracks, and writes back
+     through setState so its changes sync like any other edit. */
+  useEffect(() => {
+    if (state) MusicStore.attach(state.musicTracks || [], state.deleted || {}, setState);
+  }, [state?.musicTracks, state?.deleted]);
 
   if (!loaded || !state) {
     return <div className="min-h-screen flex items-center justify-center text-bone-400 font-display italic">Loading the command deck…</div>;
@@ -11081,6 +11210,19 @@ function MusicLoopEditor({ track, onClose }) {
   );
 }
 
+/* Where a track's audio is, in a word and an icon. */
+const musicWhere = (t) => {
+  if (t.status === 'uploading')   return { icon: I.cloudUp,   pulse: true, title: 'Uploading so your other devices get it' };
+  if (t.status === 'downloading') return { icon: I.cloudDown, pulse: true, title: 'Downloading from your other device' };
+  if (t.status === 'too-big')     return { icon: null, title: 'Too big to sync (over 95 MB) — on this device only' };
+  if (t.status === 'upload-failed')   return { icon: I.cloudUp,   warn: true, title: "Couldn't upload — will try again when you're back online" };
+  if (t.status === 'download-failed') return { icon: I.cloudDown, warn: true, title: "Couldn't download — tap to try again" };
+  if (!t.local && t.cloud)  return { icon: I.cloudDown, title: 'On your other devices — tap to download and play' };
+  if (!t.local && !t.cloud) return { icon: null, missing: true, title: "Added on another device and not uploaded yet — open it there to finish syncing" };
+  if (t.cloud) return { icon: I.cloud, title: 'Synced to your other devices' };
+  return { icon: null, title: Sync.configured() ? 'Waiting to upload' : 'On this device (sync is off)' };
+};
+
 function YourMusic({ cfg, set, band }) {
   const tracks = useMusicTracks();
   const [msg, setMsg] = useState(null);
@@ -11114,10 +11256,13 @@ function YourMusic({ cfg, set, band }) {
               style={on
                 ? { borderColor: `${band.color}88`, background: `${band.color}1f`, color: band.color }
                 : { borderColor: 'var(--s3)', color: 'var(--f1, #c9c6b8)' }}>
-              <button type="button" onClick={() => set({ noise: `music:${t.id}` })} aria-pressed={on}
-                className="pl-3 pr-1.5 py-1.5 max-w-[180px] truncate">
-                {t.name}
-                {t.loop && <span className="font-mono opacity-70" title={`Looping ${fmtSecs(t.loop.start)}–${fmtSecs(t.loop.end)}`}> · ⟲ {fmtSecs(t.loop.end - t.loop.start - (t.loop.xfade || 0))}</span>}
+              <button type="button" onClick={() => { if (t.status === 'download-failed') MusicStore.getRecord(t.id); set({ noise: `music:${t.id}` }); }} aria-pressed={on}
+                title={musicWhere(t).title} data-where={t.status || (t.local ? (t.cloud ? 'synced' : 'local') : (t.cloud ? 'remote' : 'missing'))}
+                className={`pl-3 pr-1.5 py-1.5 max-w-[200px] truncate inline-flex items-center gap-1 ${musicWhere(t).missing ? 'opacity-50' : ''}`}>
+                {(() => { const w = musicWhere(t); const Ic = w.icon; return Ic
+                  ? <Ic className={`w-3 h-3 shrink-0 ${w.pulse ? 'animate-pulse' : ''} ${w.warn ? 'text-combat' : 'opacity-70'}`} aria-hidden="true"/> : null; })()}
+                <span className="truncate">{t.name}</span>
+                {t.loop && <span className="font-mono opacity-70 shrink-0" title={`Looping ${fmtSecs(t.loop.start)}–${fmtSecs(t.loop.end)}`}> · ⟲ {fmtSecs(t.loop.end - t.loop.start - (t.loop.xfade || 0))}</span>}
               </button>
               <button type="button" onClick={() => setEditing(t)} aria-label={`Loop a section of ${t.name}`} title="Cut a section to loop"
                 className="px-1 py-1.5 opacity-60 hover:opacity-100"><I.scissors className="w-3 h-3"/></button>
@@ -11133,10 +11278,15 @@ function YourMusic({ cfg, set, band }) {
         </label>
       </div>
       {msg && <div className="text-xs text-bone-400 mt-1.5">{msg}</div>}
+      {MusicStore.serverMissing() && (
+        <div data-testid="music-sync-off" className="text-[11px] text-bone-400 mt-1.5">
+          Music sync isn't switched on for this deck yet, so tracks stay on the device they were added on.
+        </div>
+      )}
       {editing && <MusicLoopEditor track={editing} onClose={() => setEditing(null)}/>}
       {tracks.length === 0 && (
         <p className="text-[11px] text-bone-400 mt-1.5">
-          Play a track of your own under the beat — music you own or have the rights to. MP3, M4A, or a video's soundtrack (MP4, MOV). It stays on this device.
+          Play a track of your own under the beat — music you own or have the rights to. MP3, M4A, or a video's soundtrack (MP4, MOV). {Sync.configured() ? 'It syncs to your other devices.' : 'It stays on this device.'}
         </p>
       )}
       {tracks.length > 0 && (

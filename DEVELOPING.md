@@ -38,3 +38,19 @@ If the app needs a new outside host — an API to `fetch`, an embed — add it t
 the matching directive in `_headers` (`connect-src`, `frame-src`, …).
 `tests/csp.spec.js` serves the app with the real policy from `_headers` and
 fails on any violation.
+
+## Cloudflare bindings
+
+Set in the Pages project (command-deck → Settings → Bindings), not in a
+committed `wrangler.toml`:
+
+| Binding | Type | What for |
+|---|---|---|
+| `DB` | D1 database | the synced state (`/api/state`) |
+| `SYNC_TOKEN` | secret | the one token every device uses |
+| `MUSIC` | R2 bucket | the audio of "Your music" in Beats (`/api/music/:id`) |
+
+Without `MUSIC`, `/api/music` answers `501 not_configured`: tracks still work
+on the device they were added on, their details (name, loop) still sync, and
+the Beats page says music sync isn't switched on. Bindings take effect on the
+next deployment.
