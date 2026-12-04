@@ -518,6 +518,15 @@ test.describe('binaural beats under the videos', () => {
     expect((await engine(page)).playing).toBe(true);
   });
 
+  test('theta beats are on offer too', async ({ page }) => {
+    await boot(page);
+    await page.getByTestId('shorts-beats').click();
+    await expect(page.getByTestId('shorts-beat-4')).toContainText('Theta');
+    await page.getByTestId('shorts-beat-6').click();
+    await expect.poll(async () => { const e = await engine(page); return e.playing && e.right - e.left; }).toBe(6);
+    await expect(page.getByTestId('shorts-beat-6')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('a paused video doesn\'t duck the beat', async ({ page }) => {
     await boot(page, { shorts: [short(V.paused)] });
     await page.getByTestId('shorts-beats').click();
