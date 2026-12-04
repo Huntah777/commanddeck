@@ -11558,54 +11558,118 @@ const readShortsDuck = () => { try { return localStorage.getItem(SHORTS_DUCK_KEY
 
 /* ── Affirmations ──────────────────────────────────────────────────
    Positive self-talk, spoken over the beat. Each one is said TO you
-   ("You are enough") by the device's own voice, then shown in the first
-   person ("I am enough") for you to say back — hearing it, then owning it.
-   Speech is the browser's (speechSynthesis): nothing is downloaded and it
-   works offline. The beat ducks while the voice speaks, exactly as it
-   does under a video. Theta (6 Hz) is the suggested beat: the slow,
+   ("You are enough"), three times over, then on to the next. The voices
+   are Kokoro's Onyx and Nicole (open-source TTS, Apache-2.0), rendered
+   ahead of time into /audio/affirmations/<voice>/ by
+   scripts/render-affirmations.py — no
+   key, no service, cached for offline like the rest of the app. A clip
+   that can't load falls back to the device's own voice (speechSynthesis).
+   The beat ducks while the voice speaks, exactly as it does under a video. Theta (6 Hz) is the suggested beat: the slow,
    reflective state is the one these are meant to sink into. */
 const AFFIRMATIONS = [
-  ['You are enough, exactly as you are.', 'I am enough, exactly as I am.'],
-  ['You are capable of far more than you know.', 'I am capable of far more than I know.'],
-  ['You are doing well. Keep going.', 'I am doing well. I keep going.'],
-  ['You deserve good things, and they are coming to you.', 'I deserve good things, and they are coming to me.'],
-  ['You are disciplined. You do what you said you would do.', 'I am disciplined. I do what I said I would do.'],
-  ['You are getting stronger every single day.', 'I am getting stronger every single day.'],
-  ['You have everything you need to succeed.', 'I have everything I need to succeed.'],
-  ['You are calm, focused and in control.', 'I am calm, focused and in control.'],
-  ['You learn from every setback, and it makes you better.', 'I learn from every setback, and it makes me better.'],
-  ['You are worthy of respect — starting with your own.', 'I am worthy of respect — starting with my own.'],
-  ['You finish what you start.', 'I finish what I start.'],
-  ['Your past does not define you. Your choices today do.', 'My past does not define me. My choices today do.'],
-  ['You are proud of how far you have come.', 'I am proud of how far I have come.'],
-  ['You are a good person, and the people around you are lucky to have you.', 'I am a good person, and the people around me are lucky to have me.'],
-  ['You are confident in who you are.', 'I am confident in who I am.'],
-  ['You can do hard things. You have done them before.', 'I can do hard things. I have done them before.'],
-  ['Success comes naturally to you, because you put in the work.', 'Success comes naturally to me, because I put in the work.'],
-  ['You are grateful for today, and for everything it brings.', 'I am grateful for today, and for everything it brings.'],
-  ['You let go of what you cannot control.', 'I let go of what I cannot control.'],
-  ['Your mind is clear, and your heart is at peace.', 'My mind is clear, and my heart is at peace.'],
-  ['You are becoming the best version of yourself.', 'I am becoming the best version of myself.'],
-  ['You choose progress over perfection.', 'I choose progress over perfection.'],
-  ['You are allowed to be proud of yourself.', 'I am allowed to be proud of myself.'],
-  ['Your effort is never wasted.', 'My effort is never wasted.'],
-  ['You attract good people and good opportunities.', 'I attract good people and good opportunities.'],
-  ['You are resilient. Nothing keeps you down for long.', 'I am resilient. Nothing keeps me down for long.'],
-  ['You speak to yourself with kindness.', 'I speak to myself with kindness.'],
-  ['You are focused on what matters most.', 'I am focused on what matters most.'],
-  ['You trust yourself to make good decisions.', 'I trust myself to make good decisions.'],
-  ['You have a purpose, and you are living it.', 'I have a purpose, and I am living it.'],
-  ['You are healthy, energetic and full of life.', 'I am healthy, energetic and full of life.'],
-  ['Every day, in every way, you are getting better and better.', 'Every day, in every way, I am getting better and better.'],
-  ['You are not behind. You are exactly where you need to be.', 'I am not behind. I am exactly where I need to be.'],
-  ['You are loved, and you are valued.', 'I am loved, and I am valued.'],
-  ['You show up, even when it is hard. That is who you are.', 'I show up, even when it is hard. That is who I am.'],
-  ['You are built for this.', 'I am built for this.'],
+  'You are enough, exactly as you are.',
+  'You are capable of far more than you know.',
+  'You are doing well. Keep going.',
+  'You deserve good things, and they are coming to you.',
+  'You are disciplined. You do what you said you would do.',
+  'You are getting stronger every single day.',
+  'You have everything you need to succeed.',
+  'You are calm, focused and in control.',
+  'You learn from every setback, and it makes you better.',
+  'You are worthy of respect — starting with your own.',
+  'You finish what you start.',
+  'Your past does not define you. Your choices today do.',
+  'You are proud of how far you have come.',
+  'You are a good person, and the people around you are lucky to have you.',
+  'You are confident in who you are.',
+  'You can do hard things. You have done them before.',
+  'Success comes naturally to you, because you put in the work.',
+  'You are grateful for today, and for everything it brings.',
+  'You let go of what you cannot control.',
+  'Your mind is clear, and your heart is at peace.',
+  'You are becoming the best version of yourself.',
+  'You choose progress over perfection.',
+  'You are allowed to be proud of yourself.',
+  'Your effort is never wasted.',
+  'You attract good people and good opportunities.',
+  'You are resilient. Nothing keeps you down for long.',
+  'You speak to yourself with kindness.',
+  'You are focused on what matters most.',
+  'You trust yourself to make good decisions.',
+  'You have a purpose, and you are living it.',
+  'You are healthy, energetic and full of life.',
+  'Every day, in every way, you are getting better and better.',
+  'You are not behind. You are exactly where you need to be.',
+  'You are loved, and you are valued.',
+  'You show up, even when it is hard. That is who you are.',
+  'You are built for this.',
 ];
-const AFFIRM_GAP_MS = 6000;   /* after the voice: time to say it back */
+const AFFIRM_REPEATS = 3;
+const AFFIRM_PAUSE_MS = 1800;  /* between the repeats of one affirmation */
+const AFFIRM_NEXT_MS  = 3000;  /* before the next affirmation */
 const AFFIRM_SILENT_MS = 8000; /* no voice (muted, or none available): reading time */
 
-/* The best English voice on offer: a natural/enhanced one if the device
+/* The clips: named by affirmSlug() of the text, which the render script
+   mirrors. Played through Web Audio from a fetched, decoded buffer rather
+   than an <audio> element: fetch() goes through the service worker's
+   cache like any asset, where a media element's range requests would not
+   (Safari won't play a cached 200 in answer to a range request). */
+const AFFIRM_VOICES = [
+  { id: 'onyx',   name: 'Onyx',   desc: 'Deep male voice' },
+  { id: 'nicole', name: 'Nicole', desc: 'Soft female voice' },
+];
+const AFFIRM_VOICE_KEY = 'cd.affirm.voice';
+const readAffirmVoice = () => {
+  try { const v = localStorage.getItem(AFFIRM_VOICE_KEY); return AFFIRM_VOICES.some(x => x.id === v) ? v : 'onyx'; }
+  catch { return 'onyx'; }
+};
+const affirmSlug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+const affirmUrl = (t, voice = 'onyx') => `/audio/affirmations/${voice}/${affirmSlug(t)}.mp3`;
+
+const AffirmAudio = (() => {
+  let ctx = null;
+  const bufs = new Map();          /* url → Promise<AudioBuffer>, the last few only */
+  const ensure = () => {
+    if (ctx && ctx.state !== 'closed') return ctx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = AC ? new AC() : null;
+    return ctx;
+  };
+  const load = (url) => {
+    if (bufs.has(url)) { const p = bufs.get(url); bufs.delete(url); bufs.set(url, p); return p; }
+    const c = ensure();
+    if (!c) return Promise.reject(new Error('no audio'));
+    const p = fetch(url)
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+      .then(ab => decodeAudio(c, ab));
+    p.catch(() => bufs.delete(url));
+    bufs.set(url, p);
+    while (bufs.size > 4) bufs.delete(bufs.keys().next().value);
+    return p;
+  };
+  return {
+    /* From inside the tap: iOS only lets a context start from a gesture. */
+    unlock() { ensure()?.resume().catch(() => {}); },
+    preload(url) { load(url).catch(() => {}); },
+    /* Play one clip. Returns a stop function; exactly one of onend/onfail is called. */
+    play(url, { onstart, onend, onfail }) {
+      let src = null, stopped = false;
+      load(url).then(buf => {
+        if (stopped) return;
+        src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.onended = () => { if (!stopped) { stopped = true; onend(); } };
+        ctx.resume().catch(() => {});
+        src.start();
+        onstart();
+      }).catch(() => { if (!stopped) { stopped = true; onfail(); } });
+      return () => { stopped = true; try { src?.stop(); } catch {} };
+    },
+  };
+})();
+
+/* The device's voice, the fallback: the best English one on offer: a natural/enhanced one if the device
    has it, British first. */
 const pickVoice = () => {
   const vs = (window.speechSynthesis?.getVoices?.() || []).filter(v => /^en(-|_|$)/i.test(v.lang));
@@ -11623,56 +11687,93 @@ const shuffled = (n) => {
 function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
   const [order] = useState(() => shuffled(AFFIRMATIONS.length));
   const [pos, setPos] = useState(0);
-  const [running, setRunning] = useState(false);   /* a tap starts it: speech needs a gesture on iOS */
-  const [phase, setPhase] = useState('idle');      /* 'speaking' | 'echo' */
+  const [running, setRunning] = useState(false);   /* a tap starts it: audio needs a gesture on iOS */
+  const [rep, setRep] = useState(0);               /* which of the three is being said (0-based) */
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceId, setVoiceId] = useState(readAffirmVoice);
+  const chooseVoice = (id) => { setVoiceId(id); try { localStorage.setItem(AFFIRM_VOICE_KEY, id); } catch {} };
   const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
-  const [you, me] = AFFIRMATIONS[order[pos % order.length]];
+  const text = AFFIRMATIONS[order[pos % order.length]];
   const step = (d) => { setPos(p => (p + d + order.length) % order.length); };
 
+  /* One affirmation: said three times, a breath between each, then the
+     next. Everything is cancelled if it is paused, skipped or muted. */
   useEffect(() => {
-    if (!running) { synth?.cancel(); onSpeaking(false); setPhase('idle'); return; }
+    setRep(0); setSpeaking(false);
+    if (!running) { synth?.cancel(); onSpeaking(false); return; }
     let live = true, timer = null;
-    const after = (ms) => { timer = setTimeout(() => { if (live) step(1); }, ms); };
-    if (synth && !muted) {
-      synth.cancel();
-      const u = new SpeechSynthesisUtterance(you);
-      const v = pickVoice();
-      if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
-      u.rate = 0.88; u.pitch = 1;
-      u.onstart = () => { if (live) { setPhase('speaking'); onSpeaking(true); } };
-      const done = () => { if (!live) return; onSpeaking(false); setPhase('echo'); after(AFFIRM_GAP_MS); };
-      u.onend = done; u.onerror = done;
-      setPhase('speaking');
-      synth.speak(u);
-    } else {
-      setPhase('echo');
-      after(AFFIRM_SILENT_MS);
-    }
-    return () => { live = false; clearTimeout(timer); synth?.cancel(); onSpeaking(false); };
-  }, [running, pos, muted]);
+    const wait = (ms, fn) => { timer = setTimeout(() => { if (live) fn(); }, ms); };
+    if (muted) { wait(AFFIRM_SILENT_MS, () => step(1)); return () => { live = false; clearTimeout(timer); }; }
+    let stop = null;
+    const url = affirmUrl(text, voiceId);
+    const say = (n) => {
+      setRep(n);
+      const started = () => { if (live) { setSpeaking(true); onSpeaking(true); } };
+      const done = () => {
+        if (!live) return;
+        setSpeaking(false); onSpeaking(false);
+        if (n + 1 < AFFIRM_REPEATS) wait(AFFIRM_PAUSE_MS, () => say(n + 1));
+        else wait(AFFIRM_NEXT_MS, () => step(1));
+      };
+      /* The device's voice, when the clip won't play — or, with no voice
+         either, a pause the length of one. */
+      const fallback = () => {
+        if (!live) return;
+        if (!synth) { wait(3000, done); return; }
+        const u = new SpeechSynthesisUtterance(text);
+        const voice = pickVoice();
+        if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
+        u.rate = 0.88; u.pitch = 1;
+        u.onstart = started;
+        u.onend = done; u.onerror = done;
+        synth.speak(u);
+      };
+      stop = AffirmAudio.play(url, { onstart: started, onend: done, onfail: fallback });
+    };
+    synth?.cancel();
+    say(0);
+    /* The next one, fetched behind this one, ready by the time it's done. */
+    AffirmAudio.preload(affirmUrl(AFFIRMATIONS[order[(pos + 1) % order.length]], voiceId));
+    return () => { live = false; clearTimeout(timer); stop?.(); synth?.cancel(); onSpeaking(false); };
+  }, [running, pos, muted, voiceId]);
 
   return (
     <div data-testid="affirmations" className="h-full flex flex-col items-center justify-center px-8 text-center"
       style={{ background: 'radial-gradient(ellipse at 50% 40%, rgba(16,185,129,.18), transparent 65%), #000' }}>
       <div className="max-w-xl">
-        <p data-testid="affirmation-you" className="text-[13px] tracking-wide text-white/60 mb-4 min-h-[1.25rem]">
-          {running && phase === 'speaking' ? you : running ? 'Say it back:' : ''}
-        </p>
         <p data-testid="affirmation" className="text-[28px] md:text-[36px] font-semibold leading-tight"
-          style={{ transition: 'opacity .6s', opacity: running && phase === 'speaking' ? 0.35 : 1 }}>
-          {me}
+          style={{ transition: 'opacity .6s', opacity: !running || speaking ? 1 : 0.6 }}>
+          {text}
         </p>
-        <p className="mt-6 text-[11px] font-mono text-white/40 tabular-nums" data-testid="affirmation-position">
+        {/* Which of the three repeats this is. */}
+        <div className="mt-5 flex justify-center gap-2" data-testid="affirmation-repeats" data-rep={running ? rep + 1 : 0}
+          aria-label={running ? `Repeat ${rep + 1} of ${AFFIRM_REPEATS}` : undefined}>
+          {Array.from({ length: AFFIRM_REPEATS }, (_, i) => (
+            <span key={i} className="w-2 h-2 rounded-full"
+              style={{ background: running && i <= rep ? '#10b981' : 'rgba(255,255,255,.2)', transition: 'background .3s' }}/>
+          ))}
+        </div>
+        <p className="mt-4 text-[11px] font-mono text-white/40 tabular-nums" data-testid="affirmation-position">
           {pos + 1} / {order.length}
         </p>
       </div>
+      <div role="radiogroup" aria-label="Voice" className="mt-8 flex rounded-full p-1" style={{ background: 'rgba(255,255,255,.08)' }}>
+        {AFFIRM_VOICES.map(v => (
+          <button key={v.id} role="radio" aria-checked={voiceId === v.id} onClick={() => chooseVoice(v.id)}
+            data-testid={`affirm-voice-${v.id}`} title={v.desc}
+            className="btn rounded-full px-4 py-1.5 text-[12px] font-semibold"
+            style={{ background: voiceId === v.id ? '#fff' : 'transparent', color: voiceId === v.id ? '#000' : 'rgba(255,255,255,.75)' }}>
+            {v.name}
+          </button>
+        ))}
+      </div>
 
-      <div className="mt-10 flex items-center gap-4">
+      <div className="mt-8 flex items-center gap-4">
         <button onClick={() => step(-1)} aria-label="Previous affirmation" data-testid="affirm-prev"
           className="btn w-12 h-12 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.1)' }}>
           <I.chev className="w-6 h-6" style={{ transform: 'rotate(90deg)' }}/>
         </button>
-        <button onClick={() => setRunning(r => !r)} data-testid="affirm-toggle"
+        <button onClick={() => { AffirmAudio.unlock(); setRunning(r => !r); }} data-testid="affirm-toggle"
           aria-label={running ? 'Pause affirmations' : 'Play affirmations'}
           className="btn rounded-full grid place-items-center"
           style={{ width: 84, height: 84, background: '#fff', color: '#000' }}>
@@ -11693,7 +11794,6 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
           <I.headphones className="w-4 h-4"/> Play under a 6 Hz theta beat
         </button>
       )}
-      {!synth && <p className="mt-6 text-[11px] text-white/50">This browser can’t speak — read each one aloud yourself.</p>}
     </div>
   );
 }
