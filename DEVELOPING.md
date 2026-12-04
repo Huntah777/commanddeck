@@ -54,3 +54,22 @@ Without `MUSIC`, `/api/music` answers `501 not_configured`: tracks still work
 on the device they were added on, their details (name, loop) still sync, and
 the Beats page says music sync isn't switched on. Bindings take effect on the
 next deployment.
+
+## Affirmation voices
+
+The Motivation tab's affirmations are spoken by pre-rendered clips in
+`audio/affirmations/<voice>/`, made with Kokoro (open-source TTS,
+Apache-2.0) — no API key at run time or render time. The list itself is
+`AFFIRMATIONS` in `src/app.jsx`; each clip is named by `affirmSlug()` of its
+text. After adding or rewording one, render the missing clips:
+
+```
+python3 -m venv .venv && .venv/bin/pip install kokoro-onnx soundfile
+# kokoro-v1.0.int8.onnx and voices-v1.0.bin from
+# https://github.com/thewh1teagle/kokoro-onnx/releases (model-files-v1.0)
+.venv/bin/python scripts/render-affirmations.py --model-dir <dir> am_onyx:onyx
+```
+
+It skips clips that already exist and lists any that no longer match an
+affirmation, to delete. `tests/shorts.spec.js` fails if an affirmation has no
+clip. A clip that can't load falls back to the device's own voice.

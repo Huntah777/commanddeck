@@ -11558,10 +11558,12 @@ const readShortsDuck = () => { try { return localStorage.getItem(SHORTS_DUCK_KEY
 
 /* ── Affirmations ──────────────────────────────────────────────────
    Positive self-talk, spoken over the beat. Each one is said TO you
-   ("You are enough") by the device's own voice, three times over, then on
-   to the next. Speech is the browser's (speechSynthesis): nothing is
-   downloaded and it works offline. The beat ducks while the voice speaks, exactly as it
-   does under a video. Theta (6 Hz) is the suggested beat: the slow,
+   ("You are enough"), three times over, then on to the next. The voice is
+   Kokoro's Onyx (open-source TTS, Apache-2.0), rendered ahead of time
+   into /audio/affirmations/onyx/ by scripts/render-affirmations.py — no
+   key, no service, cached for offline like the rest of the app. A clip
+   that can't load falls back to the device's own voice (speechSynthesis).
+   The beat ducks while the voice speaks, exactly as it does under a video. Theta (6 Hz) is the suggested beat: the slow,
    reflective state is the one these are meant to sink into. */
 const AFFIRMATIONS = [
   'You are enough, exactly as you are.',
@@ -11606,7 +11608,59 @@ const AFFIRM_PAUSE_MS = 1800;  /* between the repeats of one affirmation */
 const AFFIRM_NEXT_MS  = 3000;  /* before the next affirmation */
 const AFFIRM_SILENT_MS = 8000; /* no voice (muted, or none available): reading time */
 
-/* The best English voice on offer: a natural/enhanced one if the device
+/* The clips: named by affirmSlug() of the text, which the render script
+   mirrors. Played through Web Audio from a fetched, decoded buffer rather
+   than an <audio> element: fetch() goes through the service worker's
+   cache like any asset, where a media element's range requests would not
+   (Safari won't play a cached 200 in answer to a range request). */
+const AFFIRM_VOICE = 'onyx';
+const affirmSlug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+const affirmUrl = (t, voice = AFFIRM_VOICE) => `/audio/affirmations/${voice}/${affirmSlug(t)}.mp3`;
+
+const AffirmAudio = (() => {
+  let ctx = null;
+  const bufs = new Map();          /* url → Promise<AudioBuffer>, the last few only */
+  const ensure = () => {
+    if (ctx && ctx.state !== 'closed') return ctx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    ctx = AC ? new AC() : null;
+    return ctx;
+  };
+  const load = (url) => {
+    if (bufs.has(url)) { const p = bufs.get(url); bufs.delete(url); bufs.set(url, p); return p; }
+    const c = ensure();
+    if (!c) return Promise.reject(new Error('no audio'));
+    const p = fetch(url)
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })
+      .then(ab => decodeAudio(c, ab));
+    p.catch(() => bufs.delete(url));
+    bufs.set(url, p);
+    while (bufs.size > 4) bufs.delete(bufs.keys().next().value);
+    return p;
+  };
+  return {
+    /* From inside the tap: iOS only lets a context start from a gesture. */
+    unlock() { ensure()?.resume().catch(() => {}); },
+    preload(url) { load(url).catch(() => {}); },
+    /* Play one clip. Returns a stop function; exactly one of onend/onfail is called. */
+    play(url, { onstart, onend, onfail }) {
+      let src = null, stopped = false;
+      load(url).then(buf => {
+        if (stopped) return;
+        src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.onended = () => { if (!stopped) { stopped = true; onend(); } };
+        ctx.resume().catch(() => {});
+        src.start();
+        onstart();
+      }).catch(() => { if (!stopped) { stopped = true; onfail(); } });
+      return () => { stopped = true; try { src?.stop(); } catch {} };
+    },
+  };
+})();
+
+/* The device's voice, the fallback: the best English one on offer: a natural/enhanced one if the device
    has it, British first. */
 const pickVoice = () => {
   const vs = (window.speechSynthesis?.getVoices?.() || []).filter(v => /^en(-|_|$)/i.test(v.lang));
@@ -11624,7 +11678,7 @@ const shuffled = (n) => {
 function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
   const [order] = useState(() => shuffled(AFFIRMATIONS.length));
   const [pos, setPos] = useState(0);
-  const [running, setRunning] = useState(false);   /* a tap starts it: speech needs a gesture on iOS */
+  const [running, setRunning] = useState(false);   /* a tap starts it: audio needs a gesture on iOS */
   const [rep, setRep] = useState(0);               /* which of the three is being said (0-based) */
   const [speaking, setSpeaking] = useState(false);
   const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
@@ -11638,26 +11692,38 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
     if (!running) { synth?.cancel(); onSpeaking(false); return; }
     let live = true, timer = null;
     const wait = (ms, fn) => { timer = setTimeout(() => { if (live) fn(); }, ms); };
-    if (!synth || muted) { wait(AFFIRM_SILENT_MS, () => step(1)); return () => { live = false; clearTimeout(timer); }; }
-    const voice = pickVoice();
+    if (muted) { wait(AFFIRM_SILENT_MS, () => step(1)); return () => { live = false; clearTimeout(timer); }; }
+    let stop = null;
+    const url = affirmUrl(text);
     const say = (n) => {
       setRep(n);
-      const u = new SpeechSynthesisUtterance(text);
-      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
-      u.rate = 0.88; u.pitch = 1;
-      u.onstart = () => { if (live) { setSpeaking(true); onSpeaking(true); } };
+      const started = () => { if (live) { setSpeaking(true); onSpeaking(true); } };
       const done = () => {
         if (!live) return;
         setSpeaking(false); onSpeaking(false);
         if (n + 1 < AFFIRM_REPEATS) wait(AFFIRM_PAUSE_MS, () => say(n + 1));
         else wait(AFFIRM_NEXT_MS, () => step(1));
       };
-      u.onend = done; u.onerror = done;
-      synth.speak(u);
+      /* The device's voice, when the clip won't play — or, with no voice
+         either, a pause the length of one. */
+      const fallback = () => {
+        if (!live) return;
+        if (!synth) { wait(3000, done); return; }
+        const u = new SpeechSynthesisUtterance(text);
+        const voice = pickVoice();
+        if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-GB';
+        u.rate = 0.88; u.pitch = 1;
+        u.onstart = started;
+        u.onend = done; u.onerror = done;
+        synth.speak(u);
+      };
+      stop = AffirmAudio.play(url, { onstart: started, onend: done, onfail: fallback });
     };
-    synth.cancel();
+    synth?.cancel();
     say(0);
-    return () => { live = false; clearTimeout(timer); synth.cancel(); onSpeaking(false); };
+    /* The next one, fetched behind this one, ready by the time it's done. */
+    AffirmAudio.preload(affirmUrl(AFFIRMATIONS[order[(pos + 1) % order.length]]));
+    return () => { live = false; clearTimeout(timer); stop?.(); synth?.cancel(); onSpeaking(false); };
   }, [running, pos, muted]);
 
   return (
@@ -11685,7 +11751,7 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
           className="btn w-12 h-12 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.1)' }}>
           <I.chev className="w-6 h-6" style={{ transform: 'rotate(90deg)' }}/>
         </button>
-        <button onClick={() => setRunning(r => !r)} data-testid="affirm-toggle"
+        <button onClick={() => { AffirmAudio.unlock(); setRunning(r => !r); }} data-testid="affirm-toggle"
           aria-label={running ? 'Pause affirmations' : 'Play affirmations'}
           className="btn rounded-full grid place-items-center"
           style={{ width: 84, height: 84, background: '#fff', color: '#000' }}>
@@ -11706,7 +11772,6 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
           <I.headphones className="w-4 h-4"/> Play under a 6 Hz theta beat
         </button>
       )}
-      {!synth && <p className="mt-6 text-[11px] text-white/50">This browser can’t speak — read each one aloud yourself.</p>}
     </div>
   );
 }

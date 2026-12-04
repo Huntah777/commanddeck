@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseFeed, interleave, fetchShorts, shortsPlaylist, feedPlaylist, cacheKey, onRequestGet, CHANNELS, MAX_SECONDS } from '../functions/api/shorts.js';
 
 /* Shorts — short motivational videos, five minutes at most.
@@ -537,31 +539,72 @@ test.describe('binaural beats under the videos', () => {
   });
 });
 
-/* Affirmations: said to you by the device's voice, three times each, over
-   the beat — which ducks while the voice speaks. The browser's speech is
-   replaced with a stand-in that records what it was asked to say and
-   takes 300 ms to say it. */
+/* Affirmations: said to you in the rendered Onyx voice, three times each,
+   over the beat — which ducks while the voice speaks. The clips are
+   replaced with 300 ms of silence so the tests don't sit through real
+   speech, and every buffer the page starts playing is logged by length
+   (the Beats bed is a long loop; a clip is the short one). The device's
+   voice, the fallback, is a stand-in that logs what it was asked to say. */
+const silentWav = (secs = 0.3, sr = 8000) => {
+  const n = Math.round(secs * sr), b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8);
+  b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  return b;
+};
+
 test.describe('spoken affirmations', () => {
   const engine = (page) => page.evaluate(() => Beats.inspect());
-  const fakeSpeech = (page) => page.addInitScript(() => {
-    window.__spoken = [];
-    let current = null;
-    /* A getter on the real window, so define over it rather than assign. */
-    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
-      getVoices: () => [],
-      speak(u) {
-        current = u; window.__spoken.push(u.text);
-        setTimeout(() => current === u && u.onstart?.(), 20);
-        setTimeout(() => { if (current === u) { current = null; u.onend?.(); } }, 300);
-      },
-      cancel() { current = null; },
-    } });
-  });
+  const setup = async (page, { clips = true } = {}) => {
+    const fetched = [];
+    await page.route('**/audio/affirmations/**', route => {
+      fetched.push(new URL(route.request().url()).pathname);
+      return clips ? route.fulfill({ status: 200, contentType: 'audio/mpeg', body: silentWav() })
+                   : route.fulfill({ status: 404, body: '' });
+    });
+    await page.addInitScript(() => {
+      window.__clips = 0; window.__spoken = [];
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...a) {
+        if (this.buffer && this.buffer.duration < 1) window.__clips++;
+        return start.apply(this, a);
+      };
+      let current = null;
+      /* A getter on the real window, so define over it rather than assign. */
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
+        getVoices: () => [],
+        speak(u) {
+          current = u; window.__spoken.push(u.text);
+          setTimeout(() => current === u && u.onstart?.(), 20);
+          setTimeout(() => { if (current === u) { current = null; u.onend?.(); } }, 300);
+        },
+        cancel() { current = null; },
+      } });
+    });
+    await boot(page);
+    return fetched;
+  };
+  const clips  = (page) => page.evaluate(() => window.__clips);
   const spoken = (page) => page.evaluate(() => window.__spoken);
 
-  test('each one is said three times, then the next — and the beat ducks only while speaking', async ({ page }) => {
-    await fakeSpeech(page);
+  test('every affirmation has its rendered clip', async ({ page }) => {
     await boot(page);
+    const urls = await page.evaluate(() => AFFIRMATIONS.map(t => affirmUrl(t)));
+    expect(urls.length).toBeGreaterThan(30);
+    expect(new Set(urls).size).toBe(urls.length);
+    for (const u of urls) expect(existsSync(join(process.cwd(), u)), u).toBe(true);
+    /* And a real one decodes: a few seconds of speech. */
+    const secs = await page.evaluate(async (u) => {
+      const ab = await (await fetch(u)).arrayBuffer();
+      return (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(ab)).duration;
+    }, urls[0]);
+    expect(secs).toBeGreaterThan(1);
+    expect(secs).toBeLessThan(15);
+  });
+
+  test('each one is said three times in the Onyx voice, then the next — the beat ducking only while it speaks', async ({ page }) => {
+    const fetched = await setup(page);
     await page.getByTestId('shorts-affirm').click();
     await expect(page.getByTestId('affirmations')).toBeVisible();
     await expect(page.getByTestId('short-player')).toHaveCount(0);      // no video under it
@@ -571,40 +614,48 @@ test.describe('spoken affirmations', () => {
     await expect(page.getByTestId('affirm-theta')).toHaveCount(0);
 
     const first = await page.getByTestId('affirmation').textContent();
-    expect(first).toMatch(/\b(You|Your)\b/);
     await page.getByTestId('affirm-toggle').click();
     await expect.poll(async () => (await engine(page)).ducked).toBe(true);
     await expect.poll(async () => (await engine(page)).ducked).toBe(false);   // a breath between repeats
+    expect(fetched[0]).toBe(await page.evaluate((t) => affirmUrl(t), first));
+    expect(fetched[0]).toMatch(/^\/audio\/affirmations\/onyx\/you-[a-z0-9-]+\.mp3$/);
 
     /* 3 × (300 ms + 1.8 s), then 3 s before the next. */
-    await expect.poll(() => spoken(page), { timeout: 15_000 }).toHaveLength(4);
-    const said = await spoken(page);
-    expect(said.slice(0, 3)).toEqual([first, first, first]);
-    expect(said[3]).not.toBe(first);
+    await expect.poll(() => clips(page), { timeout: 15_000 }).toBe(4);
     await expect(page.getByTestId('affirmation-position')).toContainText('2 /');
+    expect(await page.getByTestId('affirmation').textContent()).not.toBe(first);
+    expect(await spoken(page)).toEqual([]);                                  // no robot voice
+
+    await page.getByTestId('affirm-next').click();                          // skipping starts the count again
+    await expect.poll(() => clips(page)).toBe(5);
     await expect(page.getByTestId('affirmation-repeats')).toHaveAttribute('data-rep', '1');
 
-    await page.getByTestId('affirm-next').click();                         // skipping starts the count again
-    await expect.poll(() => spoken(page)).toHaveLength(5);
-    await expect(page.getByTestId('affirmation-position')).toContainText('3 /');
-
-    await page.getByTestId('affirm-toggle').click();                       // pause
+    await page.getByTestId('affirm-toggle').click();                        // pause
     await expect.poll(async () => (await engine(page)).ducked).toBe(false);
     await page.waitForTimeout(2500);
-    expect(await spoken(page)).toHaveLength(5);
+    expect(await clips(page)).toBe(5);
 
-    await page.getByTestId('shorts-affirm').click();                       // back to the videos
+    await page.getByTestId('shorts-affirm').click();                        // back to the videos
     await expect(page.getByTestId('short-player')).toHaveCount(1);
   });
 
-  test('muted, nothing is spoken and the beat stays up', async ({ page }) => {
-    await fakeSpeech(page);
-    await boot(page);
+  test('a clip that won\'t load falls back to the device\'s voice', async ({ page }) => {
+    await setup(page, { clips: false });
+    await page.getByTestId('shorts-affirm').click();
+    const text = await page.getByTestId('affirmation').textContent();
+    await page.getByTestId('affirm-toggle').click();
+    await expect.poll(() => spoken(page)).toEqual([text]);
+    await expect.poll(() => spoken(page), { timeout: 5000 }).toEqual([text, text]);
+  });
+
+  test('muted, nothing is said and the beat stays up', async ({ page }) => {
+    await setup(page);
     await page.getByRole('button', { name: 'Mute' }).click();
     await page.getByTestId('shorts-affirm').click();
     await page.getByTestId('affirm-toggle').click();
     await page.waitForTimeout(600);
-    expect(await spoken(page)).toHaveLength(0);
+    expect(await clips(page)).toBe(0);
+    expect(await spoken(page)).toEqual([]);
     expect((await engine(page)).ducked).toBe(false);
   });
 });
