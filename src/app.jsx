@@ -3917,12 +3917,18 @@ const Beats = (() => {
   const toneGain  = (v) => (v / 100) ** 2 * 0.35;
   const noiseGain = (v) => (v / 100) ** 2 * 2;   // bed loops are levelled to ~0.15 RMS
   const FADE_IN = 2, FADE_OUT = 8;
+  /* Ducked: how much of the beat is left while someone is talking over
+     it (a Motivation video with its sound on). Low enough that the voice
+     sits clearly on top, high enough that the beat never stops: the
+     entrainment carries on underneath, as it would under music. */
+  const DUCK_LEVEL = 0.3, DUCK_TIME = 0.35;
+  let ducked = false;
 
   let cfg = BeatsStore.read();
   let ctx = null;
   let rig = null;        // the live graph while playing, null otherwise
   let endTimer = null;
-  let status = { playing: false, suspended: false, endsAt: null };
+  let status = { playing: false, suspended: false, endsAt: null, ducked: false };
   const subs = new Set();
   const snapshot = () => ({ ...status, cfg });
   const emit = (patch) => {
@@ -4145,12 +4151,18 @@ const Beats = (() => {
       L.connect(merger, 0, 0);
       R.connect(merger, 0, 1);
       merger.connect(tone);
-      tone.connect(master);
+      /* Tone and bed meet in the duck before the master. A gain of its
+         own, so ducking never fights the fade-in or the sleep timer, which
+         both draw on the master. */
+      const duck = c.createGain();
+      duck.gain.value = ducked ? DUCK_LEVEL : 1;
+      duck.connect(master);
+      tone.connect(duck);
       const ng = c.createGain();
       ng.gain.value = noiseGain(cfg.noiseVol);
-      ng.connect(master);
+      ng.connect(duck);
 
-      rig = { master, tone, L, R, noiseGain: ng, noise: null, el: null, stream: null };
+      rig = { master, tone, duck, L, R, noiseGain: ng, noise: null, el: null, stream: null };
       L.start(); R.start();
       setNoise(rig, cfg.noise);
       route(rig);
@@ -4183,6 +4195,21 @@ const Beats = (() => {
     },
 
     toggle() { rig ? api.stop() : api.start(); },
+
+    /* Lower the beat under a voice, or bring it back. Remembered while
+       stopped, so a beat started mid-video starts ducked. */
+    duck(on) {
+      on = !!on;
+      if (on === ducked) return;
+      ducked = on;
+      if (rig) {
+        const g = rig.duck.gain, now = ctx.currentTime;
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(g.value, now);
+        g.setTargetAtTime(on ? DUCK_LEVEL : 1, now, DUCK_TIME / 3);
+      }
+      emit({ ducked: on });
+    },
 
     /* Play the current bed again from scratch — after a track's loop has
        been re-cut, say. */
@@ -4231,6 +4258,8 @@ const Beats = (() => {
           : rig.noise.el ? { kind: 'stream', playing: !rig.noise.el.paused, time: rig.noise.el.currentTime }
           : { kind: 'loop', playing: ctx.state === 'running', length: rig.noise.music.length },
         bed:   rig?.noise ? rig.noise.key : null,
+        ducked,
+        duckGain: rig ? rig.duck.gain.value : null,
         output: rig ? (rig.el ? 'media-element' : 'speakers') : null,
       };
     },
@@ -11506,6 +11535,76 @@ function BeatsView() {
 
 const SHORTS_COUNTDOWN = 3;
 
+/* ── Beats under Motivation ─────────────────────────────────────────
+   The same engine as the Beats tab, started and tuned from inside the
+   player, so a session of videos can run over a beat chosen for the
+   mood. Four of the Beats presets, picked for taking things in rather
+   than for sleep or for deep work. While a video is playing with its
+   sound on, the beat ducks under the voice (Beats.duck) and comes back
+   between videos; that can be switched off, and the choice is kept on
+   this device. */
+const SHORTS_BEATS = [
+  { hz: 8,  why: 'Relaxed and open — let it sink in' },
+  { hz: 10, why: 'Calm, positive focus' },
+  { hz: 14, why: 'Alert and attentive' },
+  { hz: 18, why: 'Energised — ready to act' },
+];
+const SHORTS_DUCK_KEY = 'cd.shorts.duck';
+const readShortsDuck = () => { try { return localStorage.getItem(SHORTS_DUCK_KEY) !== '0'; } catch { return true; } };
+
+function ShortsBeatsPanel({ duckOn, onDuck, onClose }) {
+  const { playing, suspended, cfg } = useBeats();
+  const band = beatBand(cfg.beat);
+  const pick = (hz) => { Beats.set({ beat: hz }); if (!playing) Beats.start(); };
+  return (
+    <div data-testid="shorts-beats-panel" role="dialog" aria-label="Binaural beats"
+      className="pointer-events-auto absolute right-3 z-50 w-[min(20rem,calc(100vw-1.5rem))] rounded-2xl p-4 text-white"
+      style={{ top: 'calc(env(safe-area-inset-top, 0px) + 64px)', background: 'rgba(10,10,14,.88)', backdropFilter: 'blur(14px)', border: '1px solid rgba(255,255,255,.12)' }}>
+      <div className="flex items-center justify-between mb-1">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <I.headphones className="w-4 h-4"/> Beats
+        </div>
+        <button onClick={onClose} aria-label="Close beats" className="btn w-8 h-8 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.08)' }}>
+          <I.x className="w-3.5 h-3.5"/>
+        </button>
+      </div>
+      <p className="text-[11px] text-white/60 mb-3">Headphones on: each ear gets its own tone.</p>
+      <div className="grid grid-cols-2 gap-2">
+        {SHORTS_BEATS.map(p => {
+          const on = playing && cfg.beat === p.hz, b = beatBand(p.hz);
+          return (
+            <button key={p.hz} onClick={() => pick(p.hz)} aria-pressed={on} data-testid={`shorts-beat-${p.hz}`}
+              className="btn rounded-xl px-3 py-2.5 text-left"
+              style={{ background: on ? `${b.color}33` : 'rgba(255,255,255,.07)', border: `1px solid ${on ? b.color : 'transparent'}` }}>
+              <div className="font-mono text-xs" style={{ color: b.color }}>{fmtHz(p.hz)} · {b.name}</div>
+              <div className="text-[12px] font-semibold leading-tight mt-0.5">{beatPreset(p.hz)?.name}</div>
+              <div className="text-[11px] text-white/60 leading-snug mt-0.5">{p.why}</div>
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-3 flex items-center gap-2">
+        <button onClick={() => Beats.toggle()} data-testid="shorts-beats-toggle"
+          aria-label={playing ? 'Stop beats' : 'Play beats'}
+          className="btn flex-1 rounded-full px-4 py-2 text-sm font-semibold"
+          style={{ background: playing ? 'rgba(255,255,255,.12)' : band.color, color: playing ? '#fff' : '#000' }}>
+          {playing ? `Stop · ${fmtHz(cfg.beat)}` : `Play · ${fmtHz(cfg.beat)}`}
+        </button>
+        {suspended && (
+          <button onClick={() => Beats.resume()} className="btn rounded-full px-3 py-2 text-xs font-semibold" style={{ background: 'rgba(255,255,255,.12)' }}>
+            Resume
+          </button>
+        )}
+      </div>
+      <label className="mt-3 flex items-start gap-2.5 text-[12px] text-white/80 cursor-pointer">
+        <input type="checkbox" checked={duckOn} onChange={e => onDuck(e.target.checked)} data-testid="shorts-beats-duck"
+          className="mt-0.5 accent-white"/>
+        <span>Lower the beat while a video is talking<span className="block text-white/50">It comes back up between videos.</span></span>
+      </label>
+    </div>
+  );
+}
+
 function ShortsView({ state, setState, onExit }) {
   const [shorts, setShorts] = useState(null);       // null = loading
   /* Show only what has been bookmarked, instead of the live feed. */
@@ -11532,6 +11631,17 @@ function ShortsView({ state, setState, onExit }) {
   const [muted, setMuted]   = useState(false);
   const [skip, setSkip]     = useState(() => new Set());
   const scroller = useRef(null);
+
+  /* Beats: the panel, whether to duck, and whether the video on screen
+     is playing right now. */
+  const beats = useBeats();
+  const [beatsOpen, setBeatsOpen] = useState(false);
+  const [duckOn, setDuckOn] = useState(readShortsDuck);
+  const [talking, setTalking] = useState(false);
+  const changeDuck = (on) => { setDuckOn(on); try { localStorage.setItem(SHORTS_DUCK_KEY, on ? '1' : '0'); } catch {} };
+  useEffect(() => { Beats.duck(duckOn && talking && !muted); }, [duckOn, talking, muted]);
+  /* Leaving Motivation hands the beat back at full level. */
+  useEffect(() => () => Beats.duck(false), []);
 
   /* `fresh` asks the server to rebuild the feed rather than serve its cached
      copy. 'no-cache' either way: a browser that kept an older answer (the
@@ -11616,6 +11726,14 @@ function ShortsView({ state, setState, onExit }) {
             style={{ background: savedOnly ? '#f3d27a' : 'rgba(0,0,0,.5)', color: savedOnly ? '#000' : '#fff', backdropFilter: 'blur(8px)' }}>
             <I.bookmark filled={savedOnly} className="w-5 h-5"/>{savedVideos.length > 0 && savedVideos.length}
           </button>
+          <button onClick={() => setBeatsOpen(o => !o)} aria-expanded={beatsOpen} data-testid="shorts-beats"
+            aria-label={beats.playing ? `Binaural beats: ${fmtHz(beats.cfg.beat)} playing` : 'Binaural beats'}
+            title="Binaural beats"
+            className="btn h-11 min-w-11 px-3 rounded-full flex items-center justify-center gap-1.5 text-[12px] font-mono"
+            style={{ background: beats.playing ? `${beatBand(beats.cfg.beat).color}cc` : 'rgba(0,0,0,.5)',
+                     color: beats.playing ? '#000' : '#fff', backdropFilter: 'blur(8px)' }}>
+            <I.headphones className="w-5 h-5"/>{beats.playing && fmtHz(beats.cfg.beat)}
+          </button>
           <button onClick={() => setMuted(m => !m)} aria-label={muted ? 'Turn sound on' : 'Mute'}
             className="btn w-11 h-11 rounded-full flex items-center justify-center"
             style={{ background: 'rgba(0,0,0,.5)', backdropFilter: 'blur(8px)' }}>
@@ -11623,6 +11741,7 @@ function ShortsView({ state, setState, onExit }) {
           </button>
         </div>
       </div>
+      {beatsOpen && <ShortsBeatsPanel duckOn={duckOn} onDuck={changeDuck} onClose={() => setBeatsOpen(false)}/>}
 
         {!savedOnly && shorts === null ? (
           <div className="h-full grid place-items-center text-sm text-white/70" data-testid="shorts-loading">Loading…</div>
@@ -11658,7 +11777,8 @@ function ShortsView({ state, setState, onExit }) {
                   position={`${i + 1} / ${feed.length}`}
                   saved={savedIds.has(v.id)} onToggleSave={() => toggleSave(v)}
                   hasPrev={i > 0} onPrev={() => goTo(i - 1)}
-                  hasNext={i + 1 < feed.length} onNext={() => goTo(i + 1)} onSkip={drop}/>
+                  hasNext={i + 1 < feed.length} onNext={() => goTo(i + 1)} onSkip={drop}
+                  onSpeaking={setTalking}/>
               </section>
             ))}
           </div>
@@ -11667,7 +11787,7 @@ function ShortsView({ state, setState, onExit }) {
   );
 }
 
-function ShortCard({ video: v, active, muted, onUnmute, position, saved, onToggleSave, hasPrev, onPrev, hasNext, onNext, onSkip }) {
+function ShortCard({ video: v, active, muted, onUnmute, position, saved, onToggleSave, hasPrev, onPrev, hasNext, onNext, onSkip, onSpeaking }) {
   const [ended, setEnded] = useState(false);
   const [count, setCount] = useState(SHORTS_COUNTDOWN);
   /* A long video (a speaker with no Shorts of their own) plays in
@@ -11729,6 +11849,10 @@ function ShortCard({ video: v, active, muted, onUnmute, position, saved, onToggl
   }, [active, v.id, onSkip]);
 
   useEffect(() => { if (active) send(muted ? 'mute' : 'unMute'); }, [muted, active, send]);
+
+  /* Tell the feed whether this video is playing, so the beat can duck
+     under it. Only the card on screen speaks for the feed. */
+  useEffect(() => { if (active) onSpeaking?.(ps === 1 && !ended); }, [active, ps, ended, onSpeaking]);
 
   /* The big button: a tap is the user gesture the browser wants for sound. */
   const showPlay = active && !ended && (ps === 2 || (waited && (ps === -1 || ps === 5)));

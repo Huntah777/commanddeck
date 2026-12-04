@@ -90,8 +90,8 @@ test.describe('what gets into the feed', () => {
 
   test('the channels are motivational ones, each listed once by id', () => {
     const names = CHANNELS.map(c => c.name).join(' ');
-    for (const n of ['Motiversity', 'T.D. Jakes', 'Mel Robbins', 'Steve Harvey', 'Jim Rohn']) expect(names).toContain(n);
-    expect(names).not.toMatch(/Menk|Suleiman|Yaqeen/);
+    for (const n of ['Motiversity', 'T.D. Jakes', 'Steve Harvey', 'Jim Rohn', 'Tony Robbins', 'Eric Thomas', 'Joel Osteen']) expect(names).toContain(n);
+    expect(names).not.toMatch(/Menk|Suleiman|Yaqeen|Mel Robbins/);
     expect(new Set(CHANNELS.map(c => c.id)).size).toBe(CHANNELS.length);
     for (const c of CHANNELS) expect(c.id).toMatch(/^UC[\w-]{22}$/);
   });
@@ -477,5 +477,53 @@ test.describe('the Motivation tab', () => {
   test('an empty feed is not shown as a blank screen', async ({ page }) => {
     await boot(page, { shorts: [] });
     await expect(page.getByTestId('shorts-error')).toContainText('Nothing to show');
+  });
+});
+
+/* Beats under Motivation: started from the player, and lowered under the
+   voice while a video is playing with sound — back up when it's muted,
+   when ducking is switched off, and on leaving. */
+test.describe('binaural beats under the videos', () => {
+  const engine = (page) => page.evaluate(() => Beats.inspect());
+  const gain = (page) => async () => Math.round(((await engine(page)).duckGain ?? -1) * 10) / 10;
+
+  test('start a beat from the player; it ducks while the video talks', async ({ page }) => {
+    await boot(page);
+    await expect(page.getByTestId('short-player')).toHaveCount(1);
+    await page.getByTestId('shorts-beats').click();
+    await page.getByTestId('shorts-beat-10').click();
+
+    await expect.poll(async () => (await engine(page)).playing).toBe(true);
+    const e = await engine(page);
+    expect(e.right - e.left).toBe(10);
+    await expect(page.getByTestId('shorts-beats')).toContainText('10 Hz');
+
+    /* The stub player reports "playing" for the first short. */
+    await expect.poll(gain(page)).toBe(0.3);
+
+    await page.getByRole('button', { name: 'Mute' }).click();
+    await expect.poll(gain(page)).toBe(1);
+    await page.getByRole('button', { name: 'Turn sound on' }).click();
+    await expect.poll(gain(page)).toBe(0.3);
+
+    await page.getByTestId('shorts-beats-duck').uncheck();
+    await expect.poll(gain(page)).toBe(1);
+    expect(await page.evaluate(() => localStorage.getItem('cd.shorts.duck'))).toBe('0');
+    await page.getByTestId('shorts-beats-duck').check();
+    await expect.poll(gain(page)).toBe(0.3);
+
+    /* Leaving keeps the beat playing, at full level. */
+    await page.getByTestId('shorts-exit').click();
+    await expect.poll(gain(page)).toBe(1);
+    expect((await engine(page)).playing).toBe(true);
+  });
+
+  test('a paused video doesn\'t duck the beat', async ({ page }) => {
+    await boot(page, { shorts: [short(V.paused)] });
+    await page.getByTestId('shorts-beats').click();
+    await page.getByTestId('shorts-beat-14').click();
+    await expect.poll(async () => (await engine(page)).playing).toBe(true);
+    await page.waitForTimeout(500);
+    expect((await engine(page)).ducked).toBe(false);
   });
 });
