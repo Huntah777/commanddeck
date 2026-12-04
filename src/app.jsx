@@ -7445,26 +7445,43 @@ function habitMilestoneThresholds(h) {
   return HABIT_MILESTONES.map(m => Math.max(1, Math.ceil(m * n / 7)));
 }
 
+/* A milestone is news on the day it is reached, not forever after.
+
+   Which milestones have been announced is remembered per device, in
+   localStorage — and that goes whenever the app's storage does (a
+   reinstall, iOS clearing it), which is exactly when the sync token has to
+   be entered again. The habits then came back from the server with
+   months-long streaks, every milestone looked "never announced", and they
+   all fired at once.
+
+   So the record is no longer what decides. A milestone is announced only
+   if the streak has just reached it — it was still short of it two days
+   ago (two, so a late-night tick noticed the next morning still counts).
+   One reached longer ago than that is history: marked as seen, silently. */
 function checkHabitMilestones(state) {
   if (!notifEnabled()) return;
-  const today = new Date(todayKey());
+  const today = new Date(todayKey()), before = addDays(today, -2);
   let store;
   try { store = JSON.parse(localStorage.getItem(MILESTONE_STORE_KEY) || '{}'); }
   catch { store = {}; }
   let changed = false;
   for (const h of (state.habits || [])) {
-    const streak     = habitStreak(state, h, today);
     const thresholds = habitMilestoneThresholds(h);
-    for (let i = 0; i < thresholds.length; i++) {
-      /* Store key uses the original 22/44/66 index so existing milestones
-         are not re-fired when a habit's schedule changes. */
-      const key = `${h.id}-${HABIT_MILESTONES[i]}`;
-      if (streak >= thresholds[i] && !store[key]) {
+    /* Store key uses the original 22/44/66 index so existing milestones
+       are not re-fired when a habit's schedule changes. */
+    const pending = thresholds.map((t, i) => ({ t, i, key: `${h.id}-${HABIT_MILESTONES[i]}` })).filter(x => !store[x.key]);
+    if (!pending.length) continue;
+    const streak = habitStreak(state, h, today);
+    if (streak < pending[0].t) continue;
+    const then = habitStreak(state, h, before);
+    for (const { t, i, key } of pending) {
+      if (streak < t) continue;
+      if (then < t) {
         const m = MILESTONE_MSG[i](h.name, streak);
         showNotificationViaSW(m.title, m.body, `habit-ms-${key}`);
-        store[key] = Date.now();
-        changed = true;
       }
+      store[key] = Date.now();
+      changed = true;
     }
   }
   if (changed) try { localStorage.setItem(MILESTONE_STORE_KEY, JSON.stringify(store)); } catch {}
