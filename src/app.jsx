@@ -11559,7 +11559,7 @@ const readShortsDuck = () => { try { return localStorage.getItem(SHORTS_DUCK_KEY
 /* ── Affirmations ──────────────────────────────────────────────────
    Positive self-talk, spoken over the beat. Each one is said TO you
    ("You are enough"), three times over, then on to the next. The voices
-   are Kokoro's Onyx and Nicole (open-source TTS, Apache-2.0), rendered
+   are Kokoro's Michael and Nicole (open-source TTS, Apache-2.0), rendered
    ahead of time into /audio/affirmations/<voice>/ by
    scripts/render-affirmations.py — no
    key, no service, cached for offline like the rest of the app. A clip
@@ -11615,16 +11615,16 @@ const AFFIRM_SILENT_MS = 8000; /* no voice (muted, or none available): reading t
    cache like any asset, where a media element's range requests would not
    (Safari won't play a cached 200 in answer to a range request). */
 const AFFIRM_VOICES = [
-  { id: 'onyx',   name: 'Onyx',   desc: 'Deep male voice' },
+  { id: 'michael', name: 'Michael', desc: 'Warm male voice' },
   { id: 'nicole', name: 'Nicole', desc: 'Soft female voice' },
 ];
 const AFFIRM_VOICE_KEY = 'cd.affirm.voice';
 const readAffirmVoice = () => {
-  try { const v = localStorage.getItem(AFFIRM_VOICE_KEY); return AFFIRM_VOICES.some(x => x.id === v) ? v : 'onyx'; }
-  catch { return 'onyx'; }
+  try { const v = localStorage.getItem(AFFIRM_VOICE_KEY); return AFFIRM_VOICES.some(x => x.id === v) ? v : 'michael'; }
+  catch { return 'michael'; }
 };
 const affirmSlug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-const affirmUrl = (t, voice = 'onyx') => `/audio/affirmations/${voice}/${affirmSlug(t)}.mp3`;
+const affirmUrl = (t, voice = 'michael') => `/audio/affirmations/${voice}/${affirmSlug(t)}.mp3`;
 
 const AffirmAudio = (() => {
   let ctx = null;

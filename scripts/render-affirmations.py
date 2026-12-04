@@ -8,7 +8,7 @@ the new clip has a new name; delete the stale ones it reports.
     python3 -m venv .venv && .venv/bin/pip install kokoro-onnx soundfile
     # model files, from https://github.com/thewh1teagle/kokoro-onnx/releases (model-files-v1.0):
     #   kokoro-v1.0.int8.onnx, voices-v1.0.bin
-    .venv/bin/python scripts/render-affirmations.py --model-dir <dir> am_onyx:onyx [af_heart:heart ...]
+    .venv/bin/python scripts/render-affirmations.py --model-dir <dir> am_michael:michael [af_nicole:nicole ...]
 
 Each argument is <kokoro voice>:<folder>; clips go to audio/affirmations/<folder>/.
 Needs ffmpeg on the PATH (WAV -> mono 64 kbps MP3).
@@ -39,7 +39,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--speed", type=float, default=0.9)
-    ap.add_argument("voices", nargs="+", help="<kokoro voice>:<folder>, e.g. am_onyx:onyx")
+    ap.add_argument("voices", nargs="+", help="<kokoro voice>:<folder>, e.g. am_michael:michael")
     args = ap.parse_args()
 
     import soundfile as sf
