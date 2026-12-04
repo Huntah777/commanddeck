@@ -539,7 +539,7 @@ test.describe('binaural beats under the videos', () => {
   });
 });
 
-/* Affirmations: said to you in the rendered Onyx voice, three times each,
+/* Affirmations: said to you in the rendered Michael voice, three times each,
    over the beat — which ducks while the voice speaks. The clips are
    replaced with 300 ms of silence so the tests don't sit through real
    speech, and every buffer the page starts playing is logged by length
@@ -591,7 +591,7 @@ test.describe('spoken affirmations', () => {
   test('every affirmation has its rendered clip, in every voice', async ({ page }) => {
     await boot(page);
     const voices = await page.evaluate(() => AFFIRM_VOICES.map(v => v.id));
-    expect(voices).toEqual(['onyx', 'nicole']);
+    expect(voices).toEqual(['michael', 'nicole']);
     let urls = [];
     for (const v of voices) {
       const vs = await page.evaluate((v) => AFFIRMATIONS.map(t => affirmUrl(t, v)), v);
@@ -609,7 +609,7 @@ test.describe('spoken affirmations', () => {
     expect(secs).toBeLessThan(15);
   });
 
-  test('each one is said three times in the Onyx voice, then the next — the beat ducking only while it speaks', async ({ page }) => {
+  test('each one is said three times in the Michael voice, then the next — the beat ducking only while it speaks', async ({ page }) => {
     const fetched = await setup(page);
     await page.getByTestId('shorts-affirm').click();
     await expect(page.getByTestId('affirmations')).toBeVisible();
@@ -624,7 +624,7 @@ test.describe('spoken affirmations', () => {
     await expect.poll(async () => (await engine(page)).ducked).toBe(true);
     await expect.poll(async () => (await engine(page)).ducked).toBe(false);   // a breath between repeats
     expect(fetched[0]).toBe(await page.evaluate((t) => affirmUrl(t), first));
-    expect(fetched[0]).toMatch(/^\/audio\/affirmations\/onyx\/you-[a-z0-9-]+\.mp3$/);
+    expect(fetched[0]).toMatch(/^\/audio\/affirmations\/michael\/you-[a-z0-9-]+\.mp3$/);
 
     /* 3 × (300 ms + 1.8 s), then 3 s before the next. */
     await expect.poll(() => clips(page), { timeout: 15_000 }).toBe(4);
@@ -648,7 +648,7 @@ test.describe('spoken affirmations', () => {
   test('Nicole: the other voice, remembered on this device', async ({ page }) => {
     const fetched = await setup(page);
     await page.getByTestId('shorts-affirm').click();
-    await expect(page.getByTestId('affirm-voice-onyx')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('affirm-voice-michael')).toHaveAttribute('aria-checked', 'true');
     await page.getByTestId('affirm-voice-nicole').click();
     await page.getByTestId('affirm-toggle').click();
     await expect.poll(() => clips(page)).toBe(1);
@@ -656,8 +656,8 @@ test.describe('spoken affirmations', () => {
     expect(await page.evaluate(() => localStorage.getItem('cd.affirm.voice'))).toBe('nicole');
 
     /* Switching mid-way starts the affirmation again in the new voice. */
-    await page.getByTestId('affirm-voice-onyx').click();
-    await expect.poll(() => fetched.some(u => u.includes('/onyx/'))).toBe(true);
+    await page.getByTestId('affirm-voice-michael').click();
+    await expect.poll(() => fetched.some(u => u.includes('/michael/'))).toBe(true);
     await expect(page.getByTestId('affirmation-repeats')).toHaveAttribute('data-rep', '1');
 
     await page.getByTestId('affirm-voice-nicole').click();

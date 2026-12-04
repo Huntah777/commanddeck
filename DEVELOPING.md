@@ -67,7 +67,7 @@ text. After adding or rewording one, render the missing clips:
 python3 -m venv .venv && .venv/bin/pip install kokoro-onnx soundfile
 # kokoro-v1.0.int8.onnx and voices-v1.0.bin from
 # https://github.com/thewh1teagle/kokoro-onnx/releases (model-files-v1.0)
-.venv/bin/python scripts/render-affirmations.py --model-dir <dir> am_onyx:onyx af_nicole:nicole
+.venv/bin/python scripts/render-affirmations.py --model-dir <dir> am_michael:michael af_nicole:nicole
 ```
 
 It skips clips that already exist and lists any that no longer match an
