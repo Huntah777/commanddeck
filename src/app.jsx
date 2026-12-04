@@ -11603,6 +11603,28 @@ const AFFIRMATIONS = [
   'You are loved, and you are valued.',
   'You show up, even when it is hard. That is who you are.',
   'You are built for this.',
+  /* Discipline */
+  'You keep your promises to yourself.',
+  'You do the work, whether you feel like it or not.',
+  'Discipline is your superpower.',
+  'You choose what you want most over what you want now.',
+  'You are consistent. Small steps, every single day.',
+  'You show up early, and you stay focused.',
+  'You do not negotiate with excuses.',
+  'Your habits are building the life you want.',
+  'You master your mornings, and you master your day.',
+  'You are in control of your time and your attention.',
+  /* Success */
+  'You are a winner, and you carry yourself like one.',
+  'Success is your natural state.',
+  'You set big goals, and you achieve them.',
+  'Opportunities find you, and you are ready for them.',
+  'You are building something that will last.',
+  'Every day you are moving closer to your goals.',
+  'You turn pressure into performance.',
+  'You were made for more, and you are going after it.',
+  'You expect to win, and you prepare to win.',
+  'You are becoming the person who has already achieved it.',
 ];
 const AFFIRM_REPEATS = 3;
 const AFFIRM_PAUSE_MS = 1800;  /* between the repeats of one affirmation */
