@@ -4789,7 +4789,9 @@ function App() {
    so the capture box was a long scroll away. This puts it one tap from
    anywhere: a sheet with the same capture box (smart filing included)
    and the date/list picker. It stays open after Add, for filing several
-   in a row, and counts what went in.
+   in a row, and counts what went in. It opens at the TOP of the screen:
+   the iOS keyboard comes up over the bottom half, and covered a bottom
+   sheet entirely.
 
    The keyboard: iOS raises it only for a focus made inside the tap
    itself, and the sheet's input doesn't exist until after the tap. So
@@ -4816,7 +4818,7 @@ function QuickCaptureFab({ state, setState, raised }) {
         </button>
       )}
       {open && (
-        <Modal title="New task" onClose={() => setOpen(false)}>
+        <Modal title="New task" top onClose={() => setOpen(false)}>
           <div data-testid="quick-capture-sheet">
             <QuickAddTask state={state} setState={setState} showPicker autoFocus
               defaultDate={onToday ? state.ui.selectedDate : ''}
@@ -12666,7 +12668,7 @@ function GoalModal({ goal, state, defaultHorizon, defaultQuarter, habits, onClos
    body, and only the top ~130px of it, the part overlapping the header,
    quietly stopped taking clicks. A portal puts it back in the root
    stacking context where z-50 means what it says. */
-function Modal({ children, onClose, title }) {
+function Modal({ children, onClose, title, top = false }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -12675,9 +12677,12 @@ function Modal({ children, onClose, title }) {
   return ReactDOM.createPortal(
     /* data-modal: an open sheet is work in progress — the update check in the
        registration script below won't reload the app out from under it. */
-    <div data-modal className="modal-scrim fixed inset-0 z-50 flex items-end sm:items-center justify-center" onClick={onClose}>
+    /* `top`: on a phone, open at the top of the screen rather than the
+       bottom — for a sheet that brings the keyboard up, which would
+       otherwise cover it. */
+    <div data-modal className={`modal-scrim fixed inset-0 z-50 flex ${top ? 'scrim-top items-start' : 'items-end'} sm:items-center justify-center`} onClick={onClose}>
       <div className="glass-sheet modal-card scrollbar max-w-md w-full p-5 space-y-3 sheet" onClick={e=>e.stopPropagation()}>
-        <div className="sheet-grabber sm:hidden" aria-hidden="true"/>
+        {!top && <div className="sheet-grabber sm:hidden" aria-hidden="true"/>}
         <div className="flex items-center justify-between mb-1">
           <div className="font-display text-2xl text-bone-100">{title}</div>
           <button onClick={onClose} aria-label="Close" className="icon-btn sm"><I.x className="w-4 h-4"/></button>
