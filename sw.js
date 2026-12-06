@@ -6,7 +6,7 @@
 /* Written by `npm run build` (scripts/stamp.mjs): a hash of the app's own
    files, so every deploy is a new service worker with a new cache, and
    the old cache — vendor files included — is dropped on activate. */
-const BUILD = '293b65e61e';
+const BUILD = 'd3e31c76aa';
 const CACHE = `commanddeck-${BUILD}`;
 
 /* Written by the page, read by this worker. The SW cannot see localStorage,
@@ -39,9 +39,9 @@ const SHELL = [
   '/icons/apple-touch-icon.png',
   '/vendor/react.min.js',
   '/vendor/react-dom.min.js',
-  '/boot.js?v=293b65e61e',
-  '/tw-config.js?v=293b65e61e',
-  '/app.js?v=293b65e61e',
+  '/boot.js?v=d3e31c76aa',
+  '/tw-config.js?v=d3e31c76aa',
+  '/app.js?v=d3e31c76aa',
   '/vendor/tailwind.min.js',
 ];
 
