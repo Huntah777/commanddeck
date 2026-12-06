@@ -4768,6 +4768,10 @@ function App() {
         {state.ui.view === 'goals'  && <GoalsView state={state} setState={setState}/>}
         {state.ui.view === 'shorts' && <ShortsView state={state} setState={setState} onExit={() => setView('today')}/>}
       </main>
+      {state.ui.view !== 'shorts' && (
+        <QuickCaptureFab state={state} setState={setState}
+          raised={!cafeOn && background?.source === 'unsplash' && !!background?.attribution?.name}/>
+      )}
       {setupOpen && <TokenSetupModal current={Sync.getToken()} onClose={()=>setSetupOpen(false)} onSubmit={connectWithToken}/>}
       <UpdateBanner/>
       {!cafeOn && background?.source === 'unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
@@ -4776,6 +4780,58 @@ function App() {
   /* The café paints its scene behind the whole app; every other theme
      keeps the background photo, if one is set. */
   return cafeOn ? <CafeFrame section={state.ui.view}>{app}</CafeFrame> : app;
+}
+
+/* ------------------------------------------------------------------
+   QUICK CAPTURE  ─ the + button, on phones and tablets
+   ------------------------------------------------------------------
+   On a narrow screen the Today page stacks the calendar above the tasks,
+   so the capture box was a long scroll away. This puts it one tap from
+   anywhere: a sheet with the same capture box (smart filing included)
+   and the date/list picker. It stays open after Add, for filing several
+   in a row, and counts what went in.
+
+   The keyboard: iOS raises it only for a focus made inside the tap
+   itself, and the sheet's input doesn't exist until after the tap. So
+   the tap focuses an invisible stand-in input first, which brings the
+   keyboard up, and the sheet's input takes the focus over once it
+   mounts — the keyboard stays.
+------------------------------------------------------------------- */
+function QuickCaptureFab({ state, setState, raised }) {
+  const [open, setOpen] = useState(false);
+  const [added, setAdded] = useState([]);
+  const proxy = useRef(null);
+  const onToday = state.ui.view === 'today';
+  const openSheet = () => { proxy.current?.focus(); setAdded([]); setOpen(true); };
+  return (
+    <>
+      <input ref={proxy} aria-hidden="true" tabIndex={-1}
+        style={{ position: 'fixed', top: 0, left: 0, width: 1, height: 1, opacity: 0, fontSize: 16, pointerEvents: 'none' }}/>
+      {!open && (
+        <button onClick={openSheet} aria-label="Add a task" data-testid="quick-capture-fab"
+          className="lg:hidden btn-primary fixed z-40 rounded-full flex items-center justify-center shadow-lg"
+          style={{ width: 56, height: 56, padding: 0, right: 'calc(16px + env(safe-area-inset-right, 0px))',
+                   bottom: `calc(${raised ? 52 : 20}px + env(safe-area-inset-bottom, 0px))` }}>
+          <I.plus className="w-6 h-6"/>
+        </button>
+      )}
+      {open && (
+        <Modal title="New task" onClose={() => setOpen(false)}>
+          <div data-testid="quick-capture-sheet">
+            <QuickAddTask state={state} setState={setState} showPicker autoFocus
+              defaultDate={onToday ? state.ui.selectedDate : ''}
+              onAdded={(t) => setAdded(a => [...a, t])}/>
+            {added.length > 0 && (
+              <div className="text-xs text-bone-400" data-testid="quick-capture-added">
+                <span className="font-mono tracking-wider">ADDED · {added.length}</span>
+                <span className="ml-2 text-bone-300">{added[added.length - 1]}</span>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
+    </>
+  );
 }
 
 /* ------------------------------------------------------------------
@@ -6832,8 +6888,12 @@ function filedTasksFor(state) {
    Everything remains editable afterwards: tap the task to edit it, or
    drag it in the Matrix. Those edits are also how the system learns —
    see functions/api/learn.js. */
-function QuickAddTask({ state, setState, defaultDate, defaultQuadrant='plan', defaultListId, showPicker=false }) {
+function QuickAddTask({ state, setState, defaultDate, defaultQuadrant='plan', defaultListId, showPicker=false, autoFocus=false, onAdded }) {
   const [title, setTitle] = useState('');
+  const inputRef = useRef(null);
+  /* Opened from the + button: straight into typing. (iOS only raises the
+     keyboard for a focus inside a tap — see QuickCaptureFab.) */
+  useEffect(() => { if (autoFocus) { inputRef.current?.focus(); if (showPicker) setOpen(true); } }, [autoFocus]);
   const [parsing, setParsing] = useState(false);
   const [filed, setFiled]     = useState(null); // last parse result, for the receipt
 
@@ -6925,6 +6985,7 @@ function QuickAddTask({ state, setState, defaultDate, defaultQuadrant='plan', de
        keyboard never gives you. Values reset so nothing leaks into the
        next capture. */
     setTitle(''); setFiled(null); resetFields();
+    onAdded?.(before.title);
     if (Sync.configured()) smartFile(id, text, before, held);
   };
 
@@ -6935,7 +6996,7 @@ function QuickAddTask({ state, setState, defaultDate, defaultQuadrant='plan', de
     <div className="card-soft capture mb-3 overflow-hidden">
       <div className="flex items-center gap-2 p-2.5">
         <I.plus className="w-4 h-4 text-bone-400 ml-1.5"/>
-        <input value={title} onChange={e=>setTitle(e.target.value)}
+        <input ref={inputRef} value={title} onChange={e=>setTitle(e.target.value)} enterKeyHint="done"
           onKeyDown={e=>{ if (e.key==='Enter') submit(); if (e.key==='Escape') setOpen(false); }}
           onFocus={()=>showPicker && setOpen(true)}
           placeholder="Capture a task… e.g. dave needs the deck by friday"
