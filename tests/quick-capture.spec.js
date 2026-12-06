@@ -64,6 +64,13 @@ test.describe('quick capture on a phone', () => {
     await expect(page.getByText('Call the bank').first()).toBeAttached();   // in today's tasks (and the agenda)
   });
 
+  test('the sheet opens at the top, clear of the keyboard', async ({ page }) => {
+    await boot(page);
+    await fab(page).click();
+    const box = await sheet(page).boundingBox();
+    expect(box.y + box.height).toBeLessThan(PHONE.height * 0.45);   // the keyboard takes the bottom ~half
+  });
+
   test('the date and list can be set before adding', async ({ page }) => {
     await boot(page);
     await fab(page).click();
@@ -88,7 +95,7 @@ test.describe('quick capture on a phone', () => {
     await page.keyboard.press('Escape');
     await expect(sheet(page)).toHaveCount(0);
     await fab(page).click();
-    await page.mouse.click(195, 40);                      // the scrim, above the sheet
+    await page.mouse.click(195, 700);                     // the scrim, below the sheet
     await expect(sheet(page)).toHaveCount(0);
   });
 

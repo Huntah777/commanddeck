@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json" />
 <meta name="theme-color" content="#0a0a0b" />
 <meta name="format-detection" content="telephone=no" />
-<script src="/boot.js?v=d3e31c76aa"></script>
+<script src="/boot.js?v=d2d52b4fd6"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -23,7 +23,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300;9..144,400;9..144,500;9..144,600;9..144,700&family=Manrope:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 
 <script src="/vendor/tailwind.min.js"></script>
-<script src="/tw-config.js?v=d3e31c76aa"></script>
+<script src="/tw-config.js?v=d2d52b4fd6"></script>
 
 <style>
   /* ── THEME TOKENS ─────────────────────────────────────────────────── */
@@ -363,6 +363,14 @@
      grabber — the shape every iOS sheet has. */
   @keyframes sheetUp { from { opacity: 0; transform: translateY(36px) scale(.98); } to { opacity: 1; transform: none; } }
   @media (max-width: 639px) { .sheet { animation: sheetUp 420ms var(--ease-spring) both; } }
+  /* A sheet you type into straight away (quick capture) drops from the top
+     on a phone instead: the iOS keyboard rises over the bottom of the
+     screen, and a bottom sheet ends up underneath it. */
+  @keyframes sheetDown { from { opacity: 0; transform: translateY(-36px) scale(.98); } to { opacity: 1; transform: none; } }
+  @media (max-width: 639px) {
+    .modal-scrim.scrim-top { padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
+    .scrim-top .sheet { animation: sheetDown 420ms var(--ease-spring) both; }
+  }
   .sheet-grabber { width: 36px; height: 5px; border-radius: 999px; background: rgb(255 255 255 / .3); margin: -6px auto 8px; }
 
   /* The segmented capsule in the header. The lens is one element that
@@ -768,7 +776,7 @@
 <script src="/vendor/react.min.js"></script>
 <script src="/vendor/react-dom.min.js"></script>
 
-<script src="/app.js?v=d3e31c76aa"></script>
+<script src="/app.js?v=d2d52b4fd6"></script>
 
 </body>
 </html>
