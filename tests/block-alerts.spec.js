@@ -13,7 +13,10 @@ import { test, expect } from '@playwright/test';
    to what will actually fire. */
 
 const DAY = '2026-07-29';              // a Wednesday
-const AT  = new Date(`${DAY}T09:00:00`);
+/* 09:00 in London (BST), whatever zone the test runner is in — see the
+   note on NOW in upcoming-notifications.spec.js. */
+const AT  = new Date(`${DAY}T09:00:00+01:00`);
+test.use({ timezoneId: 'Europe/London' });
 
 const HABIT = { id: 'h-fajr', name: 'Fajr in jama', pillar: 'deen', days: [0,1,2,3,4,5,6], created: 1, reminder: '07:30' };
 const TASK  = { id: 't-report', title: 'Finish the quarterly report', listId: 'l-work', quadrant: 'plan', done: false, created: 1, due: null };

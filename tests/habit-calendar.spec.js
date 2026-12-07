@@ -85,7 +85,7 @@ test.describe('giving a habit a slot', () => {
   test('renaming the habit renames the block, with no twin left behind', async ({ page }) => {
     await boot(page, STATE({ blocks: [{ id: 'b-h-fajr', habitId: 'h-fajr', start: 360, end: 390 }] }));
     await openEditor(page, 'Fajr in jama');
-    await page.locator('input').first().fill('Fajr at the masjid');
+    await page.getByPlaceholder(/Read 10 pages/).fill('Fajr at the masjid');   // the habit's name
     await page.getByRole('button', { name: 'Save' }).click();
 
     await goTab(page, 'Today');

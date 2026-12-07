@@ -135,38 +135,37 @@ test.describe('the countdown is a deadline', () => {
 /* Not every stretch of work is a Pomodoro. Some is one session and then
    the school run, or a meeting, or the day is just over — and forcing a
    break onto the end of that is something to dismiss, not something
-   useful. `breakAfter` (the BREAK AFTER / NO BREAK AFTER pill next to the
-   phase tabs) is the escape hatch: off, a finished Focus session goes
-   straight back to a fresh one instead of into a break. */
-test.describe('a session that owes no break', () => {
-  const breakToggle = (page) => page.getByTestId('break-after-toggle');
+   useful. SINGLE SESSION (next to POMODORO, above the phase pills) runs
+   one timer and stops: a finished session goes straight back to a fresh
+   one instead of into a break. */
+test.describe('a single session owes no break', () => {
+  const pomodoroMode = (page) => page.getByRole('button', { name: 'POMODORO', exact: true });
+  const singleMode   = (page) => page.getByRole('button', { name: 'SINGLE SESSION', exact: true });
 
-  test('defaults to keeping the break — existing behaviour, untouched', async ({ page }) => {
+  test('defaults to the Pomodoro cycle — existing behaviour, untouched', async ({ page }) => {
     await boot(page);
-    await expect(breakToggle(page)).toHaveText('BREAK AFTER');
-    await expect(breakToggle(page)).toHaveAttribute('aria-pressed', 'false');
+    await expect(pomodoroMode(page)).toHaveAttribute('aria-pressed', 'true');
+    await expect(singleMode(page)).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('turning it off sends a finished Focus session straight back to Focus', async ({ page }) => {
+  test('a finished single session goes straight back to a fresh one, not a break', async ({ page }) => {
     await boot(page);
-    await breakToggle(page).click();
-    await expect(breakToggle(page)).toHaveText('NO BREAK AFTER');
-    await expect(breakToggle(page)).toHaveAttribute('aria-pressed', 'true');
+    await singleMode(page).click();
+    await expect(singleMode(page)).toHaveAttribute('aria-pressed', 'true');
 
     await start(page).click();
     await page.clock.fastForward('25:00');
 
     await expect.poll(() => sessions(page), { timeout: 10_000 }).toHaveLength(1);
-    // Not the 5-minute break this exact fixture lands on with the toggle
-    // left alone (see "a phase that ended while nothing was ticking is
-    // ended", above) — straight back to a fresh 25-minute Focus phase.
+    // Not the 5-minute break this exact fixture lands on in Pomodoro mode
+    // (see "a phase that ended while nothing was ticking is ended").
     await expect(clock(page)).toHaveText('25:00');
     expect((await sessions(page))[0].mins).toBe(25);
   });
 
   test('the same holds when the session is skipped rather than run out', async ({ page }) => {
     await boot(page);
-    await breakToggle(page).click();
+    await singleMode(page).click();
     await start(page).click();
     await page.clock.fastForward('10:00');
     await skip(page).click();
@@ -176,48 +175,45 @@ test.describe('a session that owes no break', () => {
     await expect(clock(page)).toHaveText('25:00');
   });
 
-  test('a break already earned is not retroactively cancelled', async ({ page }) => {
-    /* Off is forward-looking. Flipping it mid-break must not do
-       something stranger than the ordinary "a break always returns to
-       Focus" rule that already applies regardless of the toggle. */
+  test('switching to a single session during a break drops the break', async ({ page }) => {
     await boot(page);
     await start(page).click();
     await page.clock.fastForward('25:00');
     await expect(clock(page)).toHaveText('05:00'); // the break, as normal
 
-    await breakToggle(page).click();
-    await start(page).click();
-    await page.clock.fastForward('05:00');
+    await singleMode(page).click();
     await expect(clock(page)).toHaveText('25:00');
+    await expect(page.getByText('FOCUS', { exact: true })).toBeVisible();
+  });
+
+  test('the mode cannot be changed under a running timer', async ({ page }) => {
+    await boot(page);
+    await start(page).click();
+    await singleMode(page).click();
+    await expect(pomodoroMode(page)).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('persists across a reload, same as every other session choice', async ({ page }) => {
     await boot(page);
-    await breakToggle(page).click();
+    await singleMode(page).click();
 
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0, { timeout: 10_000 });
-    await expect(breakToggle(page)).toHaveText('NO BREAK AFTER');
+    await expect(singleMode(page)).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('the running banner says so, and only while a Focus session is actually running', async ({ page }) => {
+  test('the break pills are only offered in Pomodoro mode', async ({ page }) => {
     await boot(page);
-    await breakToggle(page).click();
-    await expect(page.getByText('NO BREAK AFTER THIS ONE')).toHaveCount(0);
-
-    await start(page).click();
-    await expect(page.getByText('NO BREAK AFTER THIS ONE')).toBeVisible();
-  });
-
-  test('the break phases stay reachable by hand — off only cancels the automatic hand-off', async ({ page }) => {
-    await boot(page);
-    await breakToggle(page).click();
     await page.getByRole('button', { name: 'SHORT BREAK' }).click();
     await expect(clock(page)).toHaveText('05:00');
+    await pomodoroMode(page).click();   // phase pills are still reachable by hand here…
+    await page.getByRole('button', { name: 'FOCUS', exact: true }).click();
+    await singleMode(page).click();
+    await expect(page.getByRole('button', { name: 'SHORT BREAK' })).toHaveCount(0);   // …not here
   });
 
-  test('a session persisted before this setting existed still gets its break, not silence', async ({ page }) => {
-    /* Anything stored before breakAfter existed has no opinion on it —
+  test('a session persisted before the modes existed still gets its break, not silence', async ({ page }) => {
+    /* Anything stored before timerMode existed has no opinion on it —
        and no opinion has to read as "cycle exactly as it always did",
        never as "skip the break", or every pre-existing install goes
        quiet on breaks the moment this ships. */
@@ -226,13 +222,13 @@ test.describe('a session that owes no break', () => {
       timer: {
         phase: 0, running: true, leftMs: null, doneCount: 0, target: null,
         endsAt: new Date('2026-07-29T08:59:00').getTime(),
-        // no breakAfter field at all
+        // no breakAfter or timerMode field at all
       },
     });
 
     await expect.poll(() => sessions(page), { timeout: 10_000 }).toHaveLength(1);
     await expect(clock(page)).toHaveText('05:00');
-    await expect(breakToggle(page)).toHaveText('BREAK AFTER');
+    await expect(pomodoroMode(page)).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
@@ -317,7 +313,7 @@ test.describe('what the session is aimed at', () => {
        Pillars and habits are additional, not a replacement. */
     await boot(page);
     await page.getByRole('button', { name: 'TASK', exact: true }).click();
-    await page.getByLabel('Task').selectOption({ label: 'Write the deck' });
+    await page.getByLabel('Task', { exact: true }).selectOption({ label: 'Write the deck' });
     await start(page).click();
     await page.clock.fastForward('25:00');
 
@@ -450,7 +446,7 @@ test.describe('a session aimed at a task completes it', () => {
   const findT1 = async (page) => (await tasks(page)).find(t => t.id === 't-1');
   const aimAtTask = async (page) => {
     await page.getByRole('button', { name: 'TASK', exact: true }).click();
-    await page.getByLabel('Task').selectOption({ label: 'Write the deck' });
+    await page.getByLabel('Task', { exact: true }).selectOption({ label: 'Write the deck' });
   };
 
   test("finishing the session completes it, and it drops off Today's list", async ({ page }) => {
@@ -589,7 +585,7 @@ test.describe('editing the timer settings', () => {
      ever landed. */
 
   const openSettings = async (page) => {
-    await page.getByText('TIMER SETTINGS').click();
+    await page.getByRole('button', { name: /^POMODORO SETTINGS/ }).click();
   };
   const longAfterField = (page) => page.getByLabel('Long after (×)');
   const longBreakField = (page) => page.getByLabel('Long break (min)');

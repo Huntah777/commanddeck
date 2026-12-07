@@ -3776,9 +3776,14 @@ const MusicStore = (() => {
      One at a time; a failure waits for the next reconcile or for the
      device to come back online. */
   let pumping = false;
+  /* Uploaded this session. `cloud: true` reaches `synced` only once the
+     state update has gone round, and the next pump can run before that —
+     without this it would see the same track as still to send and upload
+     it again. */
+  const sentUp = new Set();
   const pump = async () => {
     if (pumping || noServer || !Sync.configured()) return;
-    const next = synced.find(t => !t.cloud && local.has(t.id) && !status.has(t.id));
+    const next = synced.find(t => !t.cloud && local.has(t.id) && !status.has(t.id) && !sentUp.has(t.id));
     if (!next) return;
     pumping = true;
     status.set(next.id, 'uploading'); changed();
@@ -3793,7 +3798,7 @@ const MusicStore = (() => {
         if (r.status === 501) { noServer = true; status.delete(next.id); }
         else if (r.status === 413) status.set(next.id, 'too-big');
         else if (!r.ok) status.set(next.id, 'upload-failed');
-        else { status.delete(next.id); patchItem(next.id, { cloud: true }); }
+        else { sentUp.add(next.id); status.delete(next.id); patchItem(next.id, { cloud: true }); }
       }
     } catch { status.set(next.id, 'upload-failed'); }
     pumping = false;
@@ -10850,7 +10855,7 @@ function PomodoroView({ state, setState, pomo }) {
 
           {/* Timer mode + phase controls */}
           <div className="flex items-center gap-2 flex-wrap">
-            <button onClick={() => { if (!session.running) setTimerMode('pomodoro'); }}
+            <button onClick={() => { if (!session.running) setTimerMode('pomodoro'); }} aria-pressed={timerMode === 'pomodoro'}
               title="Full Pomodoro cycle — work then break, repeat"
               className="btn px-3 sm:px-4 py-1.5 rounded-full text-xs font-mono tracking-wider"
               style={timerMode === 'pomodoro'
@@ -10858,7 +10863,7 @@ function PomodoroView({ state, setState, pomo }) {
                 : { color: '#9a9788', border: '1px solid #1f1f24' }}>
               POMODORO
             </button>
-            <button onClick={() => { if (!session.running) setTimerMode('session'); }}
+            <button onClick={() => { if (!session.running) setTimerMode('session'); }} aria-pressed={timerMode === 'session'}
               title="One-off timer — runs once and stops, no automatic break"
               className="btn px-3 sm:px-4 py-1.5 rounded-full text-xs font-mono tracking-wider"
               style={timerMode === 'session'

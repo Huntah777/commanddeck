@@ -18,7 +18,11 @@ test.use({ timezoneId: 'Europe/London' });
 
 /* 2026-07-29 is a Wednesday, and British Summer Time (UTC+1). Every
    fixture below is built around alerts landing after this instant. */
-const NOW = '2026-07-29T09:00:00';
+/* With its offset: a bare '2026-07-29T09:00:00' is read in the test
+   runner's own zone, which is only London on a machine set to London —
+   on a UTC runner it is 10:00 here, and the 09:45 and 09:55 alerts have
+   already gone. */
+const NOW = '2026-07-29T09:00:00+01:00';
 
 const STATE = (over = {}) => ({
   habits: [], tasks: [], blocks: [], logs: {}, people: [], pomodoroLogs: [], goals: [],
