@@ -1428,6 +1428,21 @@ function useSalahWeek(dayKeys, method, school, loc, offsets) {
    MIRRORED in push-worker/index.js, which rebuilds the same plan
    server-side and must reach identical conclusions. Change both.
 ------------------------------------------------------------------- */
+/* Blocks linked to habits by title. A plain block named the same as a
+   habit — case, spacing and punctuation aside, so "Qur'an – Daily" and
+   "quran daily" are one name — shares that habit's tick: ticking the
+   block ticks the habit, and with it every other block of that name and
+   the habit's chip. Nothing is stored to make the link; it is read off
+   the titles every time, so renaming a block or a habit makes or breaks
+   it on the spot. The block keeps its own times, days and colour — only
+   the tick is shared. */
+const habitNameKey = (t) => String(t || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, '');
+const habitByTitle = (habits, title) => {
+  const k = habitNameKey(title);
+  return k ? (habits || []).find(h => habitNameKey(h.name) === k) || null : null;
+};
+
 const resolveBlocks = (state) => {
   const habits = state?.habits || [];
   const tasks  = state?.tasks  || [];
@@ -1446,8 +1461,17 @@ const resolveBlocks = (state) => {
          own date visible on the day the task is owed rather than nowhere. */
       return [{ ...b, title: t.title, listId: t.listId, done: !!t.done, date: b.date || t.due || null, every: [] }];
     }
-    return b ? [b] : [];
+    if (!b) return [];
+    const linked = habitByTitle(habits, b.title);
+    return [linked ? { ...b, linkHabitId: linked.id } : b];
   });
+};
+
+/* A habit's automatic, prayer-anchored block gives way on a day you have
+   booked a block of your own with its name: yours says when it happens. */
+const dropLinkedAnchors = (anchors, dayBlocks) => {
+  const mine = new Set(dayBlocks.filter(b => b.linkHabitId).map(b => b.linkHabitId));
+  return mine.size ? anchors.filter(a => !mine.has(a.habitId)) : anchors;
 };
 
 /* Does this block belong to this day? Habits and ordinary blocks recur by
@@ -1704,7 +1728,7 @@ function toggleHabitLog(s, dKey, id) {
    habit and no task behind it and doesn't need one: all a block like
    that needs is a mark saying this thing, on this day, happened. */
 const blockDone = (b, log) =>
-  b?.habitId ? !!log[b.habitId] : b?.taskId ? !!b.done : !!log[b?.id];
+  b?.habitId ? !!log[b.habitId] : b?.linkHabitId ? !!log[b.linkHabitId] : b?.taskId ? !!b.done : !!log[b?.id];
 
 /* The one tick behind every row on the day. A habit block moves the
    habit, so its streak and its stats move with it; a task block
@@ -1716,6 +1740,8 @@ const blockDone = (b, log) =>
 const toggleBlockDone = (s, dKey, b) => {
   if (b.habitId) return toggleHabitLog(s, dKey, b.habitId);
   if (b.taskId)  return toggleTaskDone(s, b.taskId);
+  /* A block named after a habit is that habit's tick — see resolveBlocks. */
+  if (b.linkHabitId) return toggleHabitLog(s, dKey, b.linkHabitId);
 
   /* For prayer/salah blocks, also sync any habit whose name matches
      the prayer (e.g. ticking "Dhuhr" prayer also ticks a "Dhur" habit). */
@@ -4359,6 +4385,14 @@ function App() {
       merged = mergePrayerHabitsIntoFard(merged);
       merged.admin = { ...merged.admin, fardMerged: true };
     }
+    /* Once: the Qur'an habit's prayer-anchored slot comes off the agenda —
+       asked for, to be replaced by blocks booked by hand and linked by name
+       (see habitByTitle). Flagged so an anchor set again later stays. */
+    if (!merged.admin.quranAnchorDropped) {
+      merged.habits = merged.habits.map(h => (h.salahAnchor && habitNameKey(h.name).includes('quran'))
+        ? { ...h, salahAnchor: null, modifiedAt: Date.now() } : h);
+      merged.admin = { ...merged.admin, quranAnchorDropped: true };
+    }
     merged = reconcileFardLogs(merged);
     /* Re-apply this device's own view/selectedDate — never trust whatever
        (if anything) came from SEED defaults or a remote/merged payload. */
@@ -5881,7 +5915,7 @@ function HabitChips({ habits, log, toggle, state }) {
    things are stated ("3h 5m free") rather than scrolled through, which
    is what makes a whole day fit on a phone screen.
 ------------------------------------------------------------------- */
-const agendaGlyph = (b) => b.isSalah ? null : b.habitId ? I.flame : b.taskId ? I.list : I.clock;
+const agendaGlyph = (b) => b.isSalah ? null : (b.habitId || b.linkHabitId) ? I.flame : b.taskId ? I.list : I.clock;
 
 function AgendaTimeline({ state, setState, dow, dKey, sel }) {
   const blocks = useMemo(
@@ -5903,7 +5937,7 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
 
   const isToday = sameDay(sel, new Date());
   const rows = useMemo(
-    () => agendaRows([...blocks, ...salahBlocks, ...anchorBlocks], isToday ? nowMin : null),
+    () => agendaRows([...blocks, ...salahBlocks, ...dropLinkedAnchors(anchorBlocks, blocks)], isToday ? nowMin : null),
     [blocks, salahBlocks, anchorBlocks, isToday, nowMin]);
 
   const [editing, setEditing] = useState(null);
@@ -5969,7 +6003,7 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
               const b = r.block;
               const p = b.isSalah ? { color: '#10b981', name: 'Salah' } : blockAccent(b, state);
               const Glyph = agendaGlyph(b);
-              const emoji = b.habitId ? habitIcon(state, b.habitId) : null;
+              const emoji = (b.habitId || b.linkHabitId) ? habitIcon(state, b.habitId || b.linkHabitId) : null;
               const isDone = blockDone(b, log);
               /* Every row ticks. A prayer, a task, a habit and a plain
                  block are all just "a thing on the day" once you are
@@ -6052,7 +6086,7 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
                       {b.title}
                     </div>
                     <div className="text-[10px] font-mono tracking-wider uppercase mt-0.5" style={{ color: p.color }}>
-                      {b.isSalah ? b.subtitle : b.habitId ? `${p.name} · habit` : b.taskId ? `${p.name} · task` : p.name}
+                      {b.isSalah ? b.subtitle : b.habitId ? `${p.name} · habit` : b.linkHabitId ? <span data-testid="agenda-linked">{p.name} · linked habit</span> : b.taskId ? `${p.name} · task` : p.name}
                     </div>
                     {/* Duration bar — only for blocks with no nested children */}
                     {!hasChildren && (
@@ -6236,7 +6270,7 @@ function Timeline({ state, setState, dow, dKey, sel }) {
   const salahBlocks = salah.salahBlocks;
   const anchorBlocks = useMemo(() => habitAnchorBlocksFrom(state.habits, salah.timings, salah.offsets), [state.habits, salah.timings, salah.offsets]);
 
-  const layouts = useMemo(() => layoutBlocks([...blocks, ...salahBlocks, ...anchorBlocks]), [blocks, salahBlocks, anchorBlocks]);
+  const layouts = useMemo(() => layoutBlocks([...blocks, ...salahBlocks, ...dropLinkedAnchors(anchorBlocks, blocks)]), [blocks, salahBlocks, anchorBlocks]);
 
   const [nowMin, setNowMin] = useState(() => { const n = new Date(); return n.getHours()*60 + n.getMinutes(); });
   useEffect(() => {
@@ -6340,7 +6374,7 @@ function Timeline({ state, setState, dow, dKey, sel }) {
                       <div className="font-mono text-[9px] text-bone-400 whitespace-nowrap shrink-0">{toHM(b.start)}–{toHM(b.end)}</div>
                     </div>
                     <div className="text-[9px] font-mono tracking-wider uppercase mt-0.5" style={{ color: p.color }}>
-                      {b.habitId ? `${p.name} · habit` : b.taskId ? `${p.name} · task` : p.name}
+                      {b.habitId ? `${p.name} · habit` : b.linkHabitId ? `${p.name} · linked habit` : b.taskId ? `${p.name} · task` : p.name}
                     </div>
                   </button>
                 </div>
@@ -6850,9 +6884,23 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
   return (
     <Modal onClose={onClose} title={isNew ? 'New time block' : 'Edit block'}>
       <Field label="Title">
-        <input value={title} onChange={e=>setTitle(e.target.value)} autoFocus
+        <input value={title} onChange={e=>setTitle(e.target.value)} autoFocus list="block-habit-names"
           className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100"
           placeholder="Deep work · Asbab al-Nuzul · etc."/>
+        {/* Your habits' names, offered as you type: a block named after one
+            is linked to it (see habitByTitle). */}
+        <datalist id="block-habit-names">
+          {sortHabits(state.habits || []).map(h => <option key={h.id} value={h.name}/>)}
+        </datalist>
+        {(() => {
+          const h = habitByTitle(state.habits, title);
+          return h && (
+            <div data-testid="block-linked-hint" className="mt-1.5 text-[11px] text-deen flex items-center gap-1.5">
+              <I.flame className="w-3.5 h-3.5 shrink-0"/>
+              <span>Linked to your habit “{h.name}”: ticking either ticks both.</span>
+            </div>
+          );
+        })()}
       </Field>
       <Field label="Pillar">
         <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">

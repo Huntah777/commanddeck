@@ -59,6 +59,17 @@ const RELAXED_LATE_MS = 2 * 60 * 60_000;
 
    MIRRORED from index.html, which builds the same plan client-side and must
    reach identical conclusions. Change both. */
+/* Blocks linked to habits by title — MIRRORED from the app (habitNameKey,
+   habitByTitle): a plain block named the same as a habit, case, spacing and
+   punctuation aside, shares the habit's tick. Here that means its alerts
+   are skipped once the habit is ticked, like a habit's own slot. */
+export const habitNameKey = (t) => String(t || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, '');
+const habitByTitle = (habits, title) => {
+  const k = habitNameKey(title);
+  return k ? (habits || []).find(h => habitNameKey(h.name) === k) || null : null;
+};
+
 export const resolveBlocks = (state) => {
   const habits = state?.habits || [];
   const tasks  = state?.tasks  || [];
@@ -76,7 +87,9 @@ export const resolveBlocks = (state) => {
          block that somehow lost its own. */
       return [{ ...b, title: t.title, listId: t.listId, done: !!t.done, date: b.date || t.due || null, every: [] }];
     }
-    return b ? [b] : [];
+    if (!b) return [];
+    const linked = habitByTitle(habits, b.title);
+    return [linked ? { ...b, linkHabitId: linked.id } : b];
   });
 };
 
@@ -520,6 +533,7 @@ export async function buildTodaysSchedule(state, tz, parts) {
     if (b.alerts !== true) continue;
     if (!blockOnDay(b, todayKey, dow)) continue;
     if (b.habitId && doneToday[b.habitId]) continue;
+    if (b.linkHabitId && doneToday[b.linkHabitId]) continue;
     if (b.taskId && b.done) continue;
     const s = zonedHmToUtcMs(y, mo, d, Math.floor(b.start / 60), b.start % 60, tz);
     let   e = zonedHmToUtcMs(y, mo, d, Math.floor(b.end   / 60), b.end   % 60, tz);
