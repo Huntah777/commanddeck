@@ -4876,6 +4876,9 @@ function App() {
         )}
         {state.ui.view === 'today'  && <TodayView state={state} setState={setState} pomo={pomo} setView={setView} />}
         {state.ui.view === 'habits' && <HabitsView state={state} setState={setState} />}
+        {(state.ui.view === 'tasks' || state.ui.view === 'matrix') && (
+          <TaskModeSwitch mode={state.ui.view} setView={setView}/>
+        )}
         {state.ui.view === 'tasks'  && <TasksView state={state} setState={setState} />}
         {state.ui.view === 'matrix' && <MatrixView state={state} setState={setState} />}
         {state.ui.view === 'admin'  && <AdminView state={state} setState={setState} hydrate={hydrate}
@@ -5241,11 +5244,13 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
     return () => ro.disconnect();
   }, [state.ui.view]);
 
+  /* Tasks and the Matrix are one tab: two ways of looking at the same
+     list, switched at the top of the page (TaskModeSwitch). */
+  const navView = state.ui.view === 'matrix' ? 'tasks' : state.ui.view;
   const tabs = [
     { id:'today',  label:'Today',    icon:I.clock },
     { id:'habits', label:'Habits',   icon:I.flame },
     { id:'tasks',  label:'Tasks',    icon:I.list  },
-    { id:'matrix', label:'Matrix',   icon:I.grid  },
     { id:'admin',  label:'Admin',    icon:I.sliders },
     { id:'focus',  label:'Focus',    icon:I.timer  },
     { id:'beats',  label:'Beats',    icon:I.headphones },
@@ -5321,7 +5326,7 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
         <div className="flex items-center gap-2 pb-3">
           <div className="flex-1 min-w-0">
             {/* Mobile: dropdown select */}
-            <select value={state.ui.view} onChange={e => setView(e.target.value)} aria-label="Section"
+            <select value={navView} onChange={e => setView(e.target.value)} aria-label="Section"
               className="sel-glass sm:hidden w-full border border-transparent rounded-full px-4 py-2.5 text-sm text-bone-100 font-mono tracking-wider appearance-none cursor-pointer">
               {tabs.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
@@ -5333,7 +5338,7 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
               <span className="lens" aria-hidden="true"/>
               {tabs.map(t => {
                 const Icon = t.icon;
-                const active = state.ui.view === t.id;
+                const active = navView === t.id;
                 return (
                   <button key={t.id} onClick={()=>setView(t.id)} aria-pressed={active}
                     className={`btn relative px-3.5 py-1.5 rounded-full flex items-center gap-2 text-sm whitespace-nowrap ${active ? 'text-bone-100 font-semibold' : 'text-bone-300'}`}>
@@ -5832,6 +5837,24 @@ function SectionHeading({ kicker, title, sub, className = 'mb-3' }) {
       <div className="text-[10px] font-mono tracking-[0.18em] text-strategy mb-1">{kicker}</div>
       <h2 className="font-display text-2xl sm:text-3xl text-bone-100 leading-tight">{title}</h2>
       {sub && <div className="text-xs text-bone-400 mt-0.5">{sub}</div>}
+    </div>
+  );
+}
+
+/* The Tasks tab: the list, or the same tasks sorted into the Eisenhower
+   matrix. Each keeps its own view id (so ?view=matrix and a synced view
+   still land in the right place); the nav shows them as one. */
+function TaskModeSwitch({ mode, setView }) {
+  return (
+    <div className="pt-5 -mb-2 flex">
+      <div role="group" aria-label="Tasks view" data-testid="task-mode-switch" className="seg">
+        {[['tasks', 'List'], ['matrix', 'Matrix']].map(([id, label]) => (
+          <button key={id} onClick={()=>setView(id)} data-testid={`task-mode-${id}`} aria-pressed={mode === id}
+            className="font-mono tracking-wider uppercase text-[11px]">
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

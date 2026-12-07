@@ -57,9 +57,13 @@ test('every tab renders under the policy, with no violations', async ({ page }) 
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   await mounted(page);
-  for (const tab of ['Today', 'Habits', 'Tasks', 'Matrix', 'Admin', 'Focus', 'Beats', 'Goals']) {
+  for (const tab of ['Today', 'Habits', 'Tasks', 'Admin', 'Focus', 'Beats', 'Goals']) {
     await goTab(page, tab);
     await expect(page.locator('main')).not.toBeEmpty();
+    if (tab === 'Tasks') {   // the Matrix is inside the Tasks tab
+      await page.getByTestId('task-mode-matrix').click();
+      await expect(page.getByText('The matrix')).toBeVisible();
+    }
   }
   /* The parts that reach outside: Ambience's scenes, Beats' audio graph
      and its media-element route, a background photo. */
