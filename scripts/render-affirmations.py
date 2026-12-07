@@ -1,6 +1,6 @@
 """Render the Motivation affirmations to MP3 with Kokoro (open-source TTS, Apache-2.0).
 
-The list is read straight out of src/app.jsx (AFFIRMATIONS), so the clips and
+The list is read straight out of src/app.jsx (AFFIRMATION_SECTIONS), so the clips and
 the app can't drift apart: each clip is named by affirmSlug() of its text, the
 same function the app uses to find it. Edit an affirmation, re-run this, and
 the new clip has a new name; delete the stale ones it reports.
@@ -30,7 +30,7 @@ def affirm_slug(text: str) -> str:
 
 def read_affirmations() -> list[str]:
     src = open(os.path.join(ROOT, "src", "app.jsx"), encoding="utf-8").read()
-    body = re.search(r"const AFFIRMATIONS = \[(.*?)\n\];", src, re.S).group(1)
+    body = re.search(r"const AFFIRMATION_SECTIONS = \[(.*?)\n\];", src, re.S).group(1)
     # Plain single-quoted strings, one per line, no escapes (the app's list is written that way).
     return re.findall(r"^\s+'([^'\\]*)',\s*$", body, re.M)
 
