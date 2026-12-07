@@ -676,6 +676,89 @@ test.describe('spoken affirmations', () => {
     await expect.poll(() => spoken(page), { timeout: 5000 }).toEqual([text, text]);
   });
 
+  test('a session takes one from each section in turn — discipline, then success…', async ({ page }) => {
+    await boot(page);
+    const ids = await page.evaluate(() => affirmSession({}, 9).map(p => p.section.id));
+    expect(ids).toEqual(['discipline', 'success', 'worth', 'strength', 'peace', 'discipline', 'success', 'worth', 'strength']);
+    const full = await page.evaluate(() => affirmFull().map(p => p.text));
+    expect(full).toHaveLength(56);
+    expect(new Set(full).size).toBe(56);                                   // everything, once
+  });
+
+  test('short sessions rotate: nothing repeats until its section has all been heard', async ({ page }) => {
+    await boot(page);
+    const heard = await page.evaluate(() => {
+      let rot = {}; const out = [];
+      for (let i = 0; i < 12; i++) {
+        const s = affirmSession(rot, 9);
+        out.push(...s.map(p => [p.section.id, p.text]));
+        rot = s[s.length - 1].after;
+      }
+      return out;
+    });
+    const bySection = {};
+    for (const [id, t] of heard) (bySection[id] ||= []).push(t);
+    for (const [id, list] of Object.entries(bySection)) {
+      const size = await page.evaluate((id) => AFFIRMATION_SECTIONS.find(s => s.id === id).items.length, id);
+      for (let i = 0; i + size <= list.length; i += size) {
+        expect(new Set(list.slice(i, i + size)).size, `${id} round ${i / size}`).toBe(size);
+      }
+    }
+    /* Two 3-minute sessions back to back share nothing. */
+    const [a, b] = [heard.slice(0, 9).map(x => x[1]), heard.slice(9, 18).map(x => x[1])];
+    expect(a.filter(t => b.includes(t))).toEqual([]);
+  });
+
+  test('3 min, 5 min or Full — remembered on this device', async ({ page }) => {
+    await setup(page);
+    await page.getByTestId('shorts-affirm').click();
+    await expect(page.getByTestId('affirmation-position')).toHaveText('1 / 9');      // 3 min by default
+    await expect(page.getByTestId('affirmation-section')).toHaveText('Discipline');
+    await page.getByTestId('affirm-length-5').click();
+    await expect(page.getByTestId('affirmation-position')).toHaveText('1 / 15');
+    await page.getByTestId('affirm-length-full').click();
+    await expect(page.getByTestId('affirmation-position')).toHaveText('1 / 56');
+    await page.getByTestId('affirm-length-5').click();
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0);
+    await page.getByTestId('shorts-affirm').click();
+    await expect(page.getByTestId('affirm-length-5')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('affirmation-position')).toHaveText('1 / 15');
+  });
+
+  test('stopping early spends only what was heard', async ({ page }) => {
+    await setup(page);
+    await page.getByTestId('shorts-affirm').click();
+    const first = await page.getByTestId('affirmation').textContent();
+    await page.getByTestId('affirm-toggle').click();                       // play the first…
+    await expect.poll(() => clips(page)).toBe(1);
+    await page.getByTestId('affirm-toggle').click();                       // …and stop
+    /* What the rotation now holds next: the second discipline one, then
+       the success one this session never got to. */
+    const [nextDiscipline, nextSuccess] = await page.evaluate(() =>
+      affirmSession(JSON.parse(localStorage.getItem('cd.affirm.rotation')), 2).map(p => p.text));
+
+    await page.getByTestId('affirm-length-3').click();                     // a new session
+    await expect(page.getByTestId('affirmation-section')).toHaveText('Discipline');
+    await expect(page.getByTestId('affirmation')).toHaveText(nextDiscipline);
+    expect(nextDiscipline).not.toBe(first);                                // that one was heard
+    await page.getByTestId('affirm-next').click();
+    await expect(page.getByTestId('affirmation-section')).toHaveText('Success');
+    await expect(page.getByTestId('affirmation')).toHaveText(nextSuccess);
+    const success1 = await page.evaluate(() => affirmSession(JSON.parse(localStorage.getItem('cd.affirm.rotation')), 2)[1].text);
+    expect(success1).toBe(nextSuccess);                                    // still unspent: it wasn't played
+  });
+
+  test('a session ends, and the button starts the next one', async ({ page }) => {
+    await setup(page);
+    await page.getByTestId('shorts-affirm').click();
+    for (let i = 0; i < 9; i++) await page.getByTestId('affirm-next').click();
+    await expect(page.getByTestId('affirm-finished')).toContainText('Session complete');
+    await page.getByTestId('affirm-toggle').click();
+    await expect(page.getByTestId('affirmation-position')).toHaveText('1 / 9');
+    await expect.poll(() => clips(page)).toBeGreaterThan(0);               // playing again
+  });
+
   test('muted, nothing is said and the beat stays up', async ({ page }) => {
     await setup(page);
     await page.getByRole('button', { name: 'Mute' }).click();

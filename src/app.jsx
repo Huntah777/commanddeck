@@ -4489,6 +4489,41 @@ function App() {
     return () => clearInterval(iv);
   }, []);
 
+  /* Back to today on coming back to the app. An installed app on a phone
+     is never really closed: it sits in the background for days, and opens
+     on whatever day it was left showing — a stray tap on the week strip
+     the night before, and the morning opens on tomorrow, with no "now"
+     line, because now isn't on it. After a real absence (RETURN_TODAY_MS)
+     the Today tab comes back to the real today, the way a calendar app
+     does; a quick look away keeps the day you chose. */
+  useEffect(() => {
+    const RETURN_TODAY_MS = 15 * 60_000;
+    let hiddenAt = document.visibilityState === 'hidden' ? Date.now() : null;
+    const back = () => {
+      const away = hiddenAt != null && Date.now() - hiddenAt >= RETURN_TODAY_MS;
+      hiddenAt = null;
+      if (!away) return;
+      const t = todayKey();
+      lastTodayRef.current = t;
+      setState(s => (!s || s.ui.view !== 'today' || s.ui.selectedDate === t) ? s
+        : { ...s, ui: { ...s.ui, selectedDate: t } });
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else back();
+    };
+    const onHide = () => { hiddenAt = Date.now(); };
+    const onShow = (e) => { if (e.persisted) back(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, []);
+
   /* Mirror the device-local view/selectedDate so hydrate() can re-apply them
      after any remote pull or merge — see UiLocal above. */
   useEffect(() => {
@@ -11629,66 +11664,78 @@ const readShortsDuck = () => { try { return localStorage.getItem(SHORTS_DUCK_KEY
    that can't load falls back to the device's own voice (speechSynthesis).
    The beat ducks while the voice speaks, exactly as it does under a video. Theta (6 Hz) is the suggested beat: the slow,
    reflective state is the one these are meant to sink into. */
-const AFFIRMATIONS = [
-  'You are enough, exactly as you are.',
-  'You are capable of far more than you know.',
-  'You are doing well. Keep going.',
-  'You deserve good things, and they are coming to you.',
-  'You are disciplined. You do what you said you would do.',
-  'You are getting stronger every single day.',
-  'You have everything you need to succeed.',
-  'You are calm, focused and in control.',
-  'You learn from every setback, and it makes you better.',
-  'You are worthy of respect — starting with your own.',
-  'You are becoming someone who finishes what you start.',
-  'Your past does not define you. Your choices today do.',
-  'You are proud of how far you have come.',
-  'You are a good person, and the people around you are lucky to have you.',
-  'You are confident in who you are.',
-  'You can do hard things. You have done them before.',
-  'Success comes naturally to you, because you put in the work.',
-  'You are grateful for today, and for everything it brings.',
-  'You let go of what you cannot control.',
-  'With every breath, your mind grows clearer and your heart more at peace.',
-  'You are becoming the best version of yourself.',
-  'You choose progress over perfection.',
-  'You are allowed to be proud of yourself.',
-  'Your effort is never wasted.',
-  'You attract good people and good opportunities.',
-  'You are resilient. Nothing keeps you down for long.',
-  'You are learning to speak to yourself with kindness.',
-  'You are focused on what matters most.',
-  'You trust yourself to make good decisions.',
-  'You have a purpose, and you are living it.',
-  'You are healthy, energetic and full of life.',
-  'Every day, in every way, you are getting better and better.',
-  'You are not behind. You are exactly where you need to be.',
-  'You are loved, and you are valued.',
-  'You show up, even when it is hard. That is who you are.',
-  'You are built for this.',
-  /* Discipline */
-  'You are learning to keep your promises to yourself, one at a time.',
-  'You do the work, whether you feel like it or not.',
-  'Discipline is your superpower.',
-  'You choose what you want most over what you want now.',
-  'You are consistent. Small steps, every single day.',
-  'You show up early, and you stay focused.',
-  'You do not negotiate with excuses.',
-  'Your habits are building the life you want.',
-  'Day by day, you are learning to master your mornings, and with them your day.',
-  'You are in control of your time and your attention.',
-  /* Success */
-  'You are a winner, and you carry yourself like one.',
-  'Success is your natural state.',
-  'You set big goals, and you achieve them.',
-  'Opportunities find you, and you are ready for them.',
-  'You are building something that will last.',
-  'Every day you are moving closer to your goals.',
-  'You turn pressure into performance.',
-  'You were made for more, and you are going after it.',
-  'You expect to win, and you prepare to win.',
-  'You are becoming the person who has already achieved it.',
+/* In sections, so a session takes one from each in turn (see
+   affirmSession). One per line, single-quoted, no apostrophes:
+   scripts/render-affirmations.py reads them straight out of this file. */
+const AFFIRMATION_SECTIONS = [
+  { id: 'discipline', name: 'Discipline', items: [
+    'You are disciplined. You do what you said you would do.',
+    'You are becoming someone who finishes what you start.',
+    'You show up, even when it is hard. That is who you are.',
+    'You are focused on what matters most.',
+    'You are learning to keep your promises to yourself, one at a time.',
+    'You do the work, whether you feel like it or not.',
+    'Discipline is your superpower.',
+    'You choose what you want most over what you want now.',
+    'You are consistent. Small steps, every single day.',
+    'You show up early, and you stay focused.',
+    'You do not negotiate with excuses.',
+    'Your habits are building the life you want.',
+    'Day by day, you are learning to master your mornings, and with them your day.',
+    'You are in control of your time and your attention.',
+  ] },
+  { id: 'success', name: 'Success', items: [
+    'You deserve good things, and they are coming to you.',
+    'You have everything you need to succeed.',
+    'Success comes naturally to you, because you put in the work.',
+    'You attract good people and good opportunities.',
+    'You have a purpose, and you are living it.',
+    'You are a winner, and you carry yourself like one.',
+    'Success is your natural state.',
+    'You set big goals, and you achieve them.',
+    'Opportunities find you, and you are ready for them.',
+    'You are building something that will last.',
+    'Every day you are moving closer to your goals.',
+    'You turn pressure into performance.',
+    'You were made for more, and you are going after it.',
+    'You expect to win, and you prepare to win.',
+    'You are becoming the person who has already achieved it.',
+  ] },
+  { id: 'worth', name: 'Self-worth', items: [
+    'You are enough, exactly as you are.',
+    'You are worthy of respect — starting with your own.',
+    'You are proud of how far you have come.',
+    'You are a good person, and the people around you are lucky to have you.',
+    'You are confident in who you are.',
+    'You are allowed to be proud of yourself.',
+    'You are learning to speak to yourself with kindness.',
+    'You are loved, and you are valued.',
+  ] },
+  { id: 'strength', name: 'Strength', items: [
+    'You are capable of far more than you know.',
+    'You are getting stronger every single day.',
+    'You learn from every setback, and it makes you better.',
+    'You can do hard things. You have done them before.',
+    'Your effort is never wasted.',
+    'You are resilient. Nothing keeps you down for long.',
+    'You trust yourself to make good decisions.',
+    'You are healthy, energetic and full of life.',
+    'You are built for this.',
+  ] },
+  { id: 'peace', name: 'Peace & growth', items: [
+    'You are doing well. Keep going.',
+    'You are calm, focused and in control.',
+    'Your past does not define you. Your choices today do.',
+    'You are grateful for today, and for everything it brings.',
+    'You let go of what you cannot control.',
+    'With every breath, your mind grows clearer and your heart more at peace.',
+    'You are becoming the best version of yourself.',
+    'You choose progress over perfection.',
+    'Every day, in every way, you are getting better and better.',
+    'You are not behind. You are exactly where you need to be.',
+  ] },
 ];
+const AFFIRMATIONS = AFFIRMATION_SECTIONS.flatMap(sec => sec.items);
 const AFFIRM_REPEATS = 3;
 const AFFIRM_PAUSE_MS = 1800;  /* between the repeats of one affirmation */
 const AFFIRM_NEXT_MS  = 3000;  /* before the next affirmation */
@@ -11769,17 +11816,110 @@ const shuffled = (n) => {
   return a;
 };
 
+/* ── Sessions ──────────────────────────────────────────────────────
+   A session is a list of affirmations, one from each section in turn —
+   Discipline, then Success, then Self-worth… — so even three minutes
+   covers every part of it. The short sessions ROTATE: each section keeps
+   its own place on this device, so the next 3-minute session carries on
+   where the last left off instead of saying the same ones again. A
+   section is reshuffled each time it has all been heard. A place is
+   only spent when that affirmation is actually played, so stopping early
+   leaves the unheard ones for next time.
+
+   Full plays every affirmation once, the sections interleaved the same
+   way, and leaves the rotation alone. One affirmation (three repeats and
+   the pauses) is about 20 seconds, which is what the counts assume. */
+const AFFIRM_LENGTHS = [
+  { id: '3',    label: '3 min', count: 9 },
+  { id: '5',    label: '5 min', count: 15 },
+  { id: 'full', label: 'Full',  count: null },
+];
+const AFFIRM_LENGTH_KEY = 'cd.affirm.length';
+const AFFIRM_ROTATION_KEY = 'cd.affirm.rotation';
+const readAffirmLength = () => {
+  try { const v = localStorage.getItem(AFFIRM_LENGTH_KEY); return AFFIRM_LENGTHS.some(x => x.id === v) ? v : '3'; }
+  catch { return '3'; }
+};
+const readAffirmRotation = () => {
+  try { const v = JSON.parse(localStorage.getItem(AFFIRM_ROTATION_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; }
+  catch { return {}; }
+};
+
+/* The next n affirmations from the rotation, one per section in turn.
+   Pure: returns the picks, and with each one the rotation as it will be
+   once that pick has been played — saved only then. */
+function affirmSession(rotation, n) {
+  const rot = {};
+  for (const sec of AFFIRMATION_SECTIONS) {
+    const r = rotation[sec.id];
+    const ok = r && Array.isArray(r.order) && r.order.length === sec.items.length
+      && r.order.every(i => Number.isInteger(i) && i >= 0 && i < sec.items.length);
+    rot[sec.id] = ok ? { order: r.order, pos: Math.max(0, r.pos | 0) } : { order: shuffled(sec.items.length), pos: 0 };
+  }
+  const picks = [];
+  for (let k = 0; picks.length < n; k++) {
+    const sec = AFFIRMATION_SECTIONS[k % AFFIRMATION_SECTIONS.length];
+    let r = rot[sec.id];
+    if (r.pos >= r.order.length) {
+      /* All heard: a fresh order — not starting on the one just said. */
+      let order = shuffled(sec.items.length);
+      if (order.length > 1 && order[0] === r.order[r.order.length - 1]) order.push(order.shift());
+      r = { order, pos: 0 };
+    }
+    const next = { ...r, pos: r.pos + 1 };
+    rot[sec.id] = next;
+    picks.push({ section: sec, text: sec.items[r.order[r.pos]], after: JSON.parse(JSON.stringify(rot)) });
+  }
+  return picks;
+}
+
+/* Every affirmation once, sections interleaved, each section shuffled. */
+function affirmFull() {
+  const queues = AFFIRMATION_SECTIONS.map(sec => ({ sec, order: shuffled(sec.items.length) }));
+  const picks = [];
+  for (let k = 0; queues.some(q => q.order.length); k++) {
+    const q = queues[k % queues.length];
+    if (q.order.length) picks.push({ section: q.sec, text: q.sec.items[q.order.shift()], after: null });
+  }
+  return picks;
+}
+
+const buildAffirmSession = (lengthId) => {
+  const len = AFFIRM_LENGTHS.find(l => l.id === lengthId) || AFFIRM_LENGTHS[0];
+  return len.count ? affirmSession(readAffirmRotation(), len.count) : affirmFull();
+};
+
 function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
-  const [order] = useState(() => shuffled(AFFIRMATIONS.length));
+  const [lengthId, setLengthId] = useState(readAffirmLength);
+  const [list, setList] = useState(() => buildAffirmSession(readAffirmLength()));
   const [pos, setPos] = useState(0);
   const [running, setRunning] = useState(false);   /* a tap starts it: audio needs a gesture on iOS */
+  const [finished, setFinished] = useState(false);
   const [rep, setRep] = useState(0);               /* which of the three is being said (0-based) */
   const [speaking, setSpeaking] = useState(false);
   const [voiceId, setVoiceId] = useState(readAffirmVoice);
   const chooseVoice = (id) => { setVoiceId(id); try { localStorage.setItem(AFFIRM_VOICE_KEY, id); } catch {} };
   const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
-  const text = AFFIRMATIONS[order[pos % order.length]];
-  const step = (d) => { setPos(p => (p + d + order.length) % order.length); };
+  const pick = list[Math.min(pos, list.length - 1)];
+  const text = pick.text;
+
+  /* A new session: from the rotation as it now stands. */
+  const fresh = (id = lengthId) => { setList(buildAffirmSession(id)); setPos(0); setFinished(false); };
+  const chooseLength = (id) => {
+    try { localStorage.setItem(AFFIRM_LENGTH_KEY, id); } catch {}
+    setLengthId(id); setRunning(false); fresh(id);
+  };
+  const step = (d) => {
+    const next = pos + d;
+    if (next < 0) return;
+    if (next >= list.length) { setRunning(false); setFinished(true); return; }
+    setPos(next);
+  };
+
+  /* Playing one spends its place in the rotation. */
+  useEffect(() => {
+    if (running && pick.after) { try { localStorage.setItem(AFFIRM_ROTATION_KEY, JSON.stringify(pick.after)); } catch {} }
+  }, [running, pos, list]);
 
   /* One affirmation: said three times, a breath between each, then the
      next. Everything is cancelled if it is paused, skipped or muted. */
@@ -11818,31 +11958,58 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
     synth?.cancel();
     say(0);
     /* The next one, fetched behind this one, ready by the time it's done. */
-    AffirmAudio.preload(affirmUrl(AFFIRMATIONS[order[(pos + 1) % order.length]], voiceId));
+    if (pos + 1 < list.length) AffirmAudio.preload(affirmUrl(list[pos + 1].text, voiceId));
     return () => { live = false; clearTimeout(timer); stop?.(); synth?.cancel(); onSpeaking(false); };
-  }, [running, pos, muted, voiceId]);
+  }, [running, pos, list, muted, voiceId]);
+
+  const toggle = () => {
+    AffirmAudio.unlock();
+    if (finished) { fresh(); setRunning(true); return; }
+    setRunning(r => !r);
+  };
 
   return (
     <div data-testid="affirmations" className="h-full flex flex-col items-center justify-center px-8 text-center"
       style={{ background: 'radial-gradient(ellipse at 50% 40%, rgba(16,185,129,.18), transparent 65%), #000' }}>
-      <div className="max-w-xl">
-        <p data-testid="affirmation" className="text-[28px] md:text-[36px] font-semibold leading-tight"
-          style={{ transition: 'opacity .6s', opacity: !running || speaking ? 1 : 0.6 }}>
-          {text}
-        </p>
-        {/* Which of the three repeats this is. */}
-        <div className="mt-5 flex justify-center gap-2" data-testid="affirmation-repeats" data-rep={running ? rep + 1 : 0}
-          aria-label={running ? `Repeat ${rep + 1} of ${AFFIRM_REPEATS}` : undefined}>
-          {Array.from({ length: AFFIRM_REPEATS }, (_, i) => (
-            <span key={i} className="w-2 h-2 rounded-full"
-              style={{ background: running && i <= rep ? '#10b981' : 'rgba(255,255,255,.2)', transition: 'background .3s' }}/>
-          ))}
+      {finished ? (
+        <div className="max-w-xl" data-testid="affirm-finished">
+          <p className="text-[28px] md:text-[36px] font-semibold leading-tight">Session complete.</p>
+          <p className="mt-3 text-sm text-white/60">{list.length} affirmations. Carry them into your day.</p>
         </div>
-        <p className="mt-4 text-[11px] font-mono text-white/40 tabular-nums" data-testid="affirmation-position">
-          {pos + 1} / {order.length}
-        </p>
+      ) : (
+        <div className="max-w-xl">
+          <p data-testid="affirmation-section" className="mb-3 text-[11px] font-mono tracking-[0.2em] uppercase" style={{ color: '#10b981' }}>
+            {pick.section.name}
+          </p>
+          <p data-testid="affirmation" className="text-[28px] md:text-[36px] font-semibold leading-tight"
+            style={{ transition: 'opacity .6s', opacity: !running || speaking ? 1 : 0.6 }}>
+            {text}
+          </p>
+          {/* Which of the three repeats this is. */}
+          <div className="mt-5 flex justify-center gap-2" data-testid="affirmation-repeats" data-rep={running ? rep + 1 : 0}
+            aria-label={running ? `Repeat ${rep + 1} of ${AFFIRM_REPEATS}` : undefined}>
+            {Array.from({ length: AFFIRM_REPEATS }, (_, i) => (
+              <span key={i} className="w-2 h-2 rounded-full"
+                style={{ background: running && i <= rep ? '#10b981' : 'rgba(255,255,255,.2)', transition: 'background .3s' }}/>
+            ))}
+          </div>
+          <p className="mt-4 text-[11px] font-mono text-white/40 tabular-nums" data-testid="affirmation-position">
+            {pos + 1} / {list.length}
+          </p>
+        </div>
+      )}
+
+      <div role="radiogroup" aria-label="Session length" className="mt-8 flex rounded-full p-1" style={{ background: 'rgba(255,255,255,.08)' }}>
+        {AFFIRM_LENGTHS.map(l => (
+          <button key={l.id} role="radio" aria-checked={lengthId === l.id} onClick={() => chooseLength(l.id)}
+            data-testid={`affirm-length-${l.id}`}
+            className="btn rounded-full px-4 py-1.5 text-[12px] font-semibold"
+            style={{ background: lengthId === l.id ? '#10b981' : 'transparent', color: lengthId === l.id ? '#000' : 'rgba(255,255,255,.75)' }}>
+            {l.label}
+          </button>
+        ))}
       </div>
-      <div role="radiogroup" aria-label="Voice" className="mt-8 flex rounded-full p-1" style={{ background: 'rgba(255,255,255,.08)' }}>
+      <div role="radiogroup" aria-label="Voice" className="mt-3 flex rounded-full p-1" style={{ background: 'rgba(255,255,255,.08)' }}>
         {AFFIRM_VOICES.map(v => (
           <button key={v.id} role="radio" aria-checked={voiceId === v.id} onClick={() => chooseVoice(v.id)}
             data-testid={`affirm-voice-${v.id}`} title={v.desc}
@@ -11854,20 +12021,22 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
       </div>
 
       <div className="mt-8 flex items-center gap-4">
-        <button onClick={() => step(-1)} aria-label="Previous affirmation" data-testid="affirm-prev"
-          className="btn w-12 h-12 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.1)' }}>
+        <button onClick={() => step(-1)} disabled={finished || pos === 0} aria-label="Previous affirmation" data-testid="affirm-prev"
+          className="btn w-12 h-12 rounded-full grid place-items-center disabled:opacity-30" style={{ background: 'rgba(255,255,255,.1)' }}>
           <I.chev className="w-6 h-6" style={{ transform: 'rotate(90deg)' }}/>
         </button>
-        <button onClick={() => { AffirmAudio.unlock(); setRunning(r => !r); }} data-testid="affirm-toggle"
-          aria-label={running ? 'Pause affirmations' : 'Play affirmations'}
+        <button onClick={toggle} data-testid="affirm-toggle"
+          aria-label={finished ? 'Start a new session' : running ? 'Pause affirmations' : 'Play affirmations'}
           className="btn rounded-full grid place-items-center"
           style={{ width: 84, height: 84, background: '#fff', color: '#000' }}>
-          {running
+          {finished
+            ? <I.refresh className="w-9 h-9"/>
+            : running
             ? <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
             : <svg viewBox="0 0 24 24" width="38" height="38" fill="currentColor" aria-hidden="true" style={{ marginLeft: 5 }}><path d="M7 4.5v15l13-7.5z"/></svg>}
         </button>
-        <button onClick={() => step(1)} aria-label="Next affirmation" data-testid="affirm-next"
-          className="btn w-12 h-12 rounded-full grid place-items-center" style={{ background: 'rgba(255,255,255,.1)' }}>
+        <button onClick={() => step(1)} disabled={finished} aria-label="Next affirmation" data-testid="affirm-next"
+          className="btn w-12 h-12 rounded-full grid place-items-center disabled:opacity-30" style={{ background: 'rgba(255,255,255,.1)' }}>
           <I.chev className="w-6 h-6" style={{ transform: 'rotate(-90deg)' }}/>
         </button>
       </div>
