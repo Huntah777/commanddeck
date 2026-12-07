@@ -5,7 +5,8 @@ import { test, expect } from '@playwright/test';
    synced state once it has actually produced times. */
 
 const pad = (n) => String(n).padStart(2, '0');
-const TIMES = { Fajr: '03:12', Sunrise: '04:55', Dhuhr: '13:05', Asr: '17:20', Maghrib: '21:15', Isha: '22:40' };
+/* Lastthird is sent as Aladhan sends it, and must not become a prayer. */
+const TIMES = { Fajr: '03:12', Sunrise: '04:55', Dhuhr: '13:05', Asr: '17:20', Maghrib: '21:15', Isha: '22:40', Lastthird: '01:31' };
 
 /* A month of Aladhan's /calendar response, all days identical. */
 function calendarBody(year, month) {
@@ -63,6 +64,18 @@ test.describe('prayer times', () => {
     await expect(strip(page)).toContainText('updated');
     await expect(strip(page)).not.toContainText('fetching');
     expect(api.calls).toBe(1);
+  });
+
+  test('no Tahajjud, though the timetable has the last third of the night', async ({ page }) => {
+    mockAladhan(page);
+    await seed(page);
+    await page.goto('/');
+    await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0, { timeout: 10_000 });
+    await expect(strip(page)).toContainText('03:12', { timeout: 10_000 });
+    await expect(strip(page)).not.toContainText('Tahajjud');
+    await expect(strip(page)).not.toContainText('01:31');
+    expect(await page.evaluate(() => salahBlocksFrom({ Fajr: '03:12', Sunrise: '04:55', Dhuhr: '13:05', Lastthird: '01:31' }, {})
+      .map(b => b.title))).toEqual(['Fajr', 'Dhuhr', 'Duha']);
   });
 
   test('one request covers the month — changing day needs no network', async ({ page }) => {

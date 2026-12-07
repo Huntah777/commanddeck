@@ -1058,7 +1058,7 @@ const SALAH_NAMES = {
 const PRAYER_SALAH_BLOCK_ID = {
   fajr:'salah-Fajr', dhuhr:'salah-Dhuhr', asr:'salah-Asr',
   maghrib:'salah-Maghrib', isha:'salah-Isha',
-  duha:'salah-Duha', tahajjud:'salah-Tahajjud',
+  duha:'salah-Duha',
 };
 
 /* Per-prayer adjustment in minutes — e.g. praying Dhuhr with a jama'ah that
@@ -1188,8 +1188,6 @@ function normalizePrayerName(n) {
     magrib:'maghrib', mughrib:'maghrib', moghrib:'maghrib', maghreb:'maghrib', magreb:'maghrib', moghreb:'maghrib', mugrib:'maghrib',
     // Isha
     esha:'isha', ishaa:'isha', eshaa:'isha', ishha:'isha',
-    // Tahajjud
-    tahajud:'tahajjud', tahajjut:'tahajjud', tahajut:'tahajjud', qiyam:'tahajjud', qiyamullail:'tahajjud', qiyamallayl:'tahajjud', qiyamulleil:'tahajjud',
     // Duha
     duha:'duha', dhuha:'duha', doha:'duha', aldhuha:'duha', alduha:'duha', dhoha:'duha', chuha:'duha',
   };
@@ -1200,7 +1198,6 @@ function normalizePrayerName(n) {
 function salahBlocksFrom(timings, offsets) {
   if (!timings) return [];
   const sunriseMin = salahMinutes(timings['Sunrise'], 0);
-  const fajrStart  = salahMinutes(timings['Fajr'],    offsets?.['Fajr'] || 0);
 
   const blocks = Object.entries(SALAH_NAMES).map(([key, names]) => {
     const start = salahMinutes(timings[key], offsets?.[key] || 0);
@@ -1217,15 +1214,8 @@ function salahBlocksFrom(timings, offsets) {
     blocks.push({ id:'salah-Duha', title:'Duha', subtitle:'الضحى', pillar:'deen', start: sunriseMin + 20, end: dhuhrMin - 5, isSalah:true });
   }
 
-  /* Tahajjud — Aladhan returns Lastthird (start of last third of night).
-     Window runs from Lastthird until 5 min before Fajr begins. */
-  if (timings['Lastthird']) {
-    const start = salahMinutes(timings['Lastthird'], 0);
-    if (start != null) {
-      const end = fajrStart != null ? fajrStart - 5 : start + SALAH_DURATION;
-      blocks.push({ id:'salah-Tahajjud', title:'Tahajjud', subtitle:'التهجد', pillar:'deen', start, end, isSalah:true });
-    }
-  }
+  /* No Tahajjud: Aladhan's Lastthird is ignored on purpose. Book it as a
+     block of your own if you want it on the day. */
 
   return blocks;
 }
