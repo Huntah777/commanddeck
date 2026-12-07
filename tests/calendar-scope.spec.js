@@ -722,3 +722,40 @@ test.describe('the habit chips', () => {
     await expect(page.getByTestId('habit-chips')).toHaveCount(0);
   });
 });
+
+/* An installed app on a phone sits in the background for days and opens
+   on whatever day it was left showing. A stray tap onto tomorrow the
+   night before meant the morning opened on tomorrow — no "now" line,
+   because now isn't on it. Coming back after a real absence returns to
+   today; a quick look away keeps the day you chose. */
+test.describe('coming back to the app', () => {
+  const setVisible = (page, visible) => page.evaluate((v) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'visible' : 'hidden') });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, visible);
+  const selected = async (page) => (await stored(page)).ui?.selectedDate;
+
+  test('after a while away, Today is back on today — with its now line', async ({ page }) => {
+    await boot(page);
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await expect.poll(() => selected(page)).toBe('2026-07-30');
+    await expect(page.getByTestId('agenda-now')).toHaveCount(0);
+
+    await setVisible(page, false);
+    await page.clock.fastForward('20:00');            // twenty minutes away
+    await setVisible(page, true);
+
+    await expect.poll(() => selected(page)).toBe('2026-07-29');
+    await expect(page.getByTestId('agenda-now')).toHaveCount(1);
+  });
+
+  test('a quick look away keeps the day you chose', async ({ page }) => {
+    await boot(page);
+    await page.getByRole('button', { name: 'Next day' }).click();
+    await setVisible(page, false);
+    await page.clock.fastForward('02:00');
+    await setVisible(page, true);
+    await page.waitForTimeout(300);
+    expect(await selected(page)).toBe('2026-07-30');
+  });
+});

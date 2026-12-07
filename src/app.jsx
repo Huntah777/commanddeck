@@ -4489,6 +4489,41 @@ function App() {
     return () => clearInterval(iv);
   }, []);
 
+  /* Back to today on coming back to the app. An installed app on a phone
+     is never really closed: it sits in the background for days, and opens
+     on whatever day it was left showing — a stray tap on the week strip
+     the night before, and the morning opens on tomorrow, with no "now"
+     line, because now isn't on it. After a real absence (RETURN_TODAY_MS)
+     the Today tab comes back to the real today, the way a calendar app
+     does; a quick look away keeps the day you chose. */
+  useEffect(() => {
+    const RETURN_TODAY_MS = 15 * 60_000;
+    let hiddenAt = document.visibilityState === 'hidden' ? Date.now() : null;
+    const back = () => {
+      const away = hiddenAt != null && Date.now() - hiddenAt >= RETURN_TODAY_MS;
+      hiddenAt = null;
+      if (!away) return;
+      const t = todayKey();
+      lastTodayRef.current = t;
+      setState(s => (!s || s.ui.view !== 'today' || s.ui.selectedDate === t) ? s
+        : { ...s, ui: { ...s.ui, selectedDate: t } });
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else back();
+    };
+    const onHide = () => { hiddenAt = Date.now(); };
+    const onShow = (e) => { if (e.persisted) back(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, []);
+
   /* Mirror the device-local view/selectedDate so hydrate() can re-apply them
      after any remote pull or merge — see UiLocal above. */
   useEffect(() => {
