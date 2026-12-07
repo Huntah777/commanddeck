@@ -1479,6 +1479,61 @@ const dropLinkedAnchors = (anchors, dayBlocks) => {
 const blockOnDay = (b, dayKey, dow) =>
   b?.date ? b.date === dayKey : (b?.every || []).includes(dow);
 
+/* ── LENGTHS AND CLASHES ─────────────────────────────────────────
+   A block's length, start to end. A block may run past midnight, so an
+   end before its start is the next morning, not a negative length. */
+const blockLen = (start, end) => (((end - start) % 1440) + 1440) % 1440;
+/* The breathing room you want between one block and the next. */
+const BLOCK_GAP = 1;
+/* The lengths offered as one tap in the block editor. */
+const BLOCK_DURATIONS = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240];
+
+/* What a block from `start` to `end` runs into. Recurring blocks are
+   checked on every weekday it repeats on; the day being looked at
+   (`dKey`, weekday `viewDow`) also has its prayers, prayer-anchored
+   habits and dated task slots in `dayExtras`, which belong to that day
+   alone. Two sorts of clash:
+     next     — a block that starts before this one ends + BLOCK_GAP;
+                the fix is to end BLOCK_GAP before it.
+     overlap  — one already running when this one starts.
+   Returns one entry per clashing block, with the weekdays it clashes
+   on, nearest first; `fixEnd` is the end time that clears every `next`
+   clash, or null when no end would (it starts too soon after us). */
+function blockClashes({ start, end, dows, date, selfId, blocks, dayExtras = [], dKey, viewDow }) {
+  const S = start, E = start + blockLen(start, end);
+  const found = new Map();
+  const check = (o, dow) => {
+    if (!o || o.id === selfId || o.start == null || o.end == null) return;
+    const os = o.start, oe = o.start + blockLen(o.start, o.end);
+    let kind = null;
+    if (os >= S && os < E + BLOCK_GAP) kind = 'next';
+    else if (os < S && oe > S) kind = 'overlap';
+    if (!kind) return;
+    const f = found.get(o.id) || { block: o, kind, dows: [] };
+    if (!f.dows.includes(dow)) f.dows.push(dow);
+    found.set(o.id, f);
+  };
+  const recurring = (blocks || []).filter(b => !b.date);
+  if (date) {
+    const dow = parseKey(date).getDay();
+    (blocks || []).filter(b => blockOnDay(b, date, dow)).forEach(o => check(o, dow));
+    if (date === dKey) dayExtras.forEach(o => check(o, dow));
+  } else {
+    for (const dow of dows || []) {
+      recurring.filter(b => (b.every || []).includes(dow)).forEach(o => check(o, dow));
+      if (dow === viewDow) {
+        (blocks || []).filter(b => b.date === dKey).forEach(o => check(o, dow));
+        dayExtras.forEach(o => check(o, dow));
+      }
+    }
+  }
+  const list = [...found.values()].sort((a, b) => a.block.start - b.block.start);
+  const nexts = list.filter(c => c.kind === 'next');
+  const firstNext = nexts.length ? Math.min(...nexts.map(c => c.block.start)) : null;
+  const fixEnd = firstNext != null && firstNext - BLOCK_GAP > S ? (firstNext - BLOCK_GAP) % 1440 : null;
+  return { list, fixEnd };
+}
+
 /* What a block is painted with. A task takes the colour of its list — the
    same blue that marks Work in the sidebar marks it on the timeline —
    everything else takes its pillar's. */
@@ -6127,7 +6182,8 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
           onClose={()=>{ setEditing(null); setAdding(null); }}
           onSave={(b)=>{ setState(s => upsertBlock(s, b)); setEditing(null); setAdding(null); }}
           onDelete={(id)=>{ setState(s => removeBlock(s, id)); setEditing(null); }}
-          currentDow={dow}
+          currentDow={dow} dKey={dKey}
+          dayExtras={[...salahBlocks, ...dropLinkedAnchors(anchorBlocks, resolveBlocks(state).filter(b => blockOnDay(b, dKey, dow)))]}
         />
       )}
     </div>
@@ -6416,7 +6472,8 @@ function Timeline({ state, setState, dow, dKey, sel }) {
           onClose={()=>{ setEditing(null); setAdding(null); }}
           onSave={(b)=>{ setState(s => upsertBlock(s, b)); setEditing(null); setAdding(null); }}
           onDelete={(id)=>{ setState(s => removeBlock(s, id)); setEditing(null); }}
-          currentDow={dow}
+          currentDow={dow} dKey={dKey}
+          dayExtras={[...salahBlocks, ...dropLinkedAnchors(anchorBlocks, resolveBlocks(state).filter(b => blockOnDay(b, dKey, dow)))]}
         />
       )}
     </div>
@@ -6738,7 +6795,58 @@ function BlockAlertToggle({ on, onChange, notifOn = true, compact = false }) {
   );
 }
 
-function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDow }) {
+/* Start, then how long — a tap on 45 min or 2h — with the end worked out
+   and still there to set by hand. Moving the start keeps the length.
+   Underneath, whatever the end now runs into, with a one-tap fix. */
+function BlockTimeFields({ start, end, setStart, setEnd, clashes }) {
+  const S = fromHM(start), len = blockLen(S, fromHM(end));
+  const moveStart = (v) => { setStart(v); if (v) setEnd(toHM((fromHM(v) + len) % 1440)); };
+  const lasts = (m) => setEnd(toHM((S + m) % 1440));
+  const dayList = (ds) => ds.length >= 7 ? 'every day'
+    : WEEK_DOWS.filter(d => ds.includes(d)).map(d => DAY_SHORT[d]).join(', ');
+  const inputCls = 'w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono';
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Start">
+          <input type="time" value={start} onChange={e=>moveStart(e.target.value)} aria-label="Start" className={inputCls}/>
+        </Field>
+        <Field label={`End${len ? ` · ${durLabel(len)}` : ''}`}>
+          <input type="time" value={end} onChange={e=>setEnd(e.target.value)} aria-label="End" className={inputCls}/>
+        </Field>
+      </div>
+      <Field label="Lasts">
+        <div className="flex gap-1.5 flex-wrap" data-testid="block-durations">
+          {BLOCK_DURATIONS.map(m => (
+            <button key={m} type="button" onClick={()=>lasts(m)} aria-pressed={len === m}
+              className={`btn px-2.5 py-1.5 rounded-md text-xs font-mono ${len === m ? 'bg-strategy text-ink-950 font-semibold' : 'border border-ink-700 text-bone-400'}`}>
+              {m < 60 ? `${m}m` : durLabel(m).replace(' ', '')}
+            </button>
+          ))}
+        </div>
+      </Field>
+      {clashes?.list.length > 0 && (
+        <div data-testid="block-clash" className="rounded-lg border border-combat/40 bg-combat/10 px-3 py-2 text-xs text-bone-200 space-y-1">
+          {clashes.list.map(c => (
+            <div key={c.block.id}>
+              <span className="text-combat font-semibold">{c.kind === 'next' ? 'Runs into' : 'Overlaps'}</span>{' '}
+              {c.block.title} <span className="font-mono text-bone-400">({toHM(c.block.start)}–{toHM(c.block.end)})</span>
+              <span className="text-bone-400"> · {dayList(c.dows)}</span>
+            </div>
+          ))}
+          {clashes.fixEnd != null && (
+            <button type="button" data-testid="block-clash-fix" onClick={()=>setEnd(toHM(clashes.fixEnd))}
+              className="btn mt-1 px-2.5 py-1 rounded-md border border-combat/40 text-combat text-[11px] font-mono">
+              End at {toHM(clashes.fixEnd)} · {BLOCK_GAP} min before
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDow, dKey, dayExtras }) {
   const isNew = !block;
   const [title, setTitle] = useState(block?.title || '');
   const [pillar, setPillar] = useState(block?.pillar || 'tech');
@@ -6759,6 +6867,20 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
      day rather than every Tuesday, so moving it to another day is a thing
      you do here. */
   const task = block?.taskId ? (state.tasks || []).find(t => t.id === block.taskId) : null;
+
+  /* What the times as they stand run into. A habit's own prayer anchor
+     isn't a clash: a block booked under its name replaces it. */
+  const ownHabitId = block?.habitId || habitByTitle(state.habits, title)?.id || null;
+  const clashes = useMemo(() => {
+    if (!/^\d\d:\d\d$/.test(start) || !/^\d\d:\d\d$/.test(end) || start === end) return null;
+    return blockClashes({
+      start: fromHM(start), end: fromHM(end),
+      dows: habit ? habit.days : days, date: task ? date : null,
+      selfId: block?.id, blocks: resolveBlocks(state),
+      dayExtras: (dayExtras || []).filter(x => !ownHabitId || x.habitId !== ownHabitId),
+      dKey, viewDow: dKey ? parseKey(dKey).getDay() : currentDow,
+    });
+  }, [start, end, days, date, title, state.blocks, state.habits, state.tasks, dayExtras, dKey]);
 
   const save = () => {
     const startM = fromHM(start), endM = fromHM(end);
@@ -6798,7 +6920,7 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
           <div className="flex-1 min-w-0">
             <div className="text-sm text-bone-100 truncate">{habit.name}</div>
             <div className="text-[10px] font-mono tracking-wider text-bone-400 mt-0.5">
-              {p.name.toUpperCase()} · {(habit.days || []).map(d => DAY_SHORT[d].toUpperCase()).join(' ')}
+              {p.name.toUpperCase()} · {WEEK_DOWS.filter(d => (habit.days || []).includes(d)).map(d => DAY_SHORT[d].toUpperCase()).join(' ')}
             </div>
           </div>
         </div>
@@ -6806,16 +6928,7 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
           The name, pillar and days come from the habit itself — edit those in Habits.
           Here you only set when it sits in the day.
         </p>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Start">
-            <input type="time" value={start} onChange={e=>setStart(e.target.value)} aria-label="Start"
-              className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono"/>
-          </Field>
-          <Field label="End">
-            <input type="time" value={end} onChange={e=>setEnd(e.target.value)} aria-label="End"
-              className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono"/>
-          </Field>
-        </div>
+        <BlockTimeFields start={start} end={end} setStart={setStart} setEnd={setEnd} clashes={clashes}/>
         <Field label="Notifications">
           <BlockAlertToggle on={alerts} onChange={setAlerts} notifOn={!!state.ui?.notif}/>
         </Field>
@@ -6854,16 +6967,7 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
           <input type="date" value={date} onChange={e=>setDate(e.target.value)} aria-label="Day"
             className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono"/>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Start">
-            <input type="time" value={start} onChange={e=>setStart(e.target.value)} aria-label="Start"
-              className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono"/>
-          </Field>
-          <Field label="End">
-            <input type="time" value={end} onChange={e=>setEnd(e.target.value)} aria-label="End"
-              className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono"/>
-          </Field>
-        </div>
+        <BlockTimeFields start={start} end={end} setStart={setStart} setEnd={setEnd} clashes={clashes}/>
         <Field label="Notifications">
           <BlockAlertToggle on={alerts} onChange={setAlerts} notifOn={!!state.ui?.notif}/>
         </Field>
@@ -6913,24 +7017,15 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
           ))}
         </div>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Start">
-          <input type="time" value={start} onChange={e=>setStart(e.target.value)}
-            className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono"/>
-        </Field>
-        <Field label="End">
-          <input type="time" value={end} onChange={e=>setEnd(e.target.value)}
-            className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 font-mono"/>
-        </Field>
-      </div>
+      <BlockTimeFields start={start} end={end} setStart={setStart} setEnd={setEnd} clashes={clashes}/>
       <Field label="Repeat on">
-        <div className="flex gap-1.5 flex-wrap">
-          {DAY_SHORT.map((d,i) => (
-            <button key={d} onClick={()=>toggleDay(i)}
+        <div className="flex gap-1.5 flex-wrap" data-testid="block-days">
+          {WEEK_DOWS.map(i => { const d = DAY_SHORT[i]; return (
+            <button key={d} onClick={()=>toggleDay(i)} aria-pressed={days.includes(i)}
               className={`btn px-2.5 py-1.5 rounded-md text-xs font-mono tracking-wider ${days.includes(i) ? 'bg-strategy text-ink-950 font-semibold' : 'border border-ink-700 text-bone-400'}`}>
               {d.toUpperCase()}
             </button>
-          ))}
+          ); })}
         </div>
       </Field>
       <Field label="Notifications">
@@ -8224,7 +8319,7 @@ function HabitRow({ h, state, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
 
   const dayLabel = h.days.length === 7 ? 'DAILY'
     : h.days.length === 0 ? 'NO DAYS'
-    : h.days.map(d => DAY_SHORT[d].toUpperCase()).join(' · ');
+    : WEEK_DOWS.filter(d => h.days.includes(d)).map(d => DAY_SHORT[d].toUpperCase()).join(' · ');
 
   return (
     <div data-testid="habit-row" data-habit={h.id} data-done={on ? '1' : '0'}
@@ -8408,12 +8503,12 @@ function HabitModal({ habit, state, onClose, onSave, onDelete }) {
       </Field>
       <Field label="Schedule">
         <div className="flex gap-1.5 flex-wrap">
-          {DAY_SHORT.map((d,i) => (
-            <button key={d} onClick={()=>toggleDay(i)}
+          {WEEK_DOWS.map(i => { const d = DAY_SHORT[i]; return (
+            <button key={d} onClick={()=>toggleDay(i)} aria-pressed={days.includes(i)}
               className={`btn px-3 py-1.5 rounded-md text-xs font-mono tracking-wider ${days.includes(i) ? 'bg-strategy text-ink-950 font-semibold' : 'border border-ink-700 text-bone-400'}`}>
               {d.toUpperCase()}
             </button>
-          ))}
+          ); })}
         </div>
         <div className="flex gap-2 mt-2">
           <button onClick={()=>setDays([0,1,2,3,4,5,6])} className="text-[10px] font-mono tracking-wider text-bone-400 hover:text-bone-100">DAILY</button>
