@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The + button: capture a task from anywhere on a phone, without
    scrolling down to the Tasks section (on a narrow screen it sits below

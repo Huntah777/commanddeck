@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { mergeState } from '../functions/api/state.js';
 
 /* Habit milestones (22 / 44 / 66 sessions in a row). Which ones have been

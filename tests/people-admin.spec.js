@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The People tab in Configuration (Stats → scroll to Admin card). No sync
    configured anywhere here — this is pure local UI, so there is nothing to

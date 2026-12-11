@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { join } from 'node:path';
 
 /* Binaural beats. What is being protected:

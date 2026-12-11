@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 test.describe('App smoke tests', () => {
   test('page loads and renders the header', async ({ page }) => {

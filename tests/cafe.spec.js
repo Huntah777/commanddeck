@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The Study Café theme, brought across from Folio. What is protected:
 

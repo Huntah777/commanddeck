@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* Two blocks whose real time ranges don't overlap can still visually
    collide: a block's rendered box has a floor on its height (MIN_BLOCK_PX

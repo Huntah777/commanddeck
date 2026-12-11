@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The Admin tab — what used to be Stats, before it grew into eleven
    unrelated cards in one column. The tests that matter here are the

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* End-to-end natural-language capture. The parse itself is unit-tested in
    parse.spec.js; what matters here is the contract between the input box

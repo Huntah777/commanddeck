@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The block editor: say how long rather than when it ends, hear about it
    when the end runs into the next thing (you want a minute between them),

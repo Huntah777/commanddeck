@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { onRequest } from '../functions/api/suggest.js';
 
 /* /api/suggest is pure computation over client-supplied data (see

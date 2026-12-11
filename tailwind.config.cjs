@@ -1,5 +1,12 @@
-/* Tailwind Play config — a file rather than inline script, for the CSP. */
-tailwind.config = {
+/* Tailwind, compiled at build time into app.css (npm run build) rather
+   than by the Play CDN in the browser, which rebuilt the stylesheet on
+   every page load and watched the DOM to rebuild it on every render —
+   about 0.4 s a launch and a slice of every tap. Same version (3.4.17)
+   and the same theme as the old tw-config.js. Classes are found by
+   scanning these files, so a class name must appear whole in them:
+   `bg-${x}` built at runtime would not be found. */
+module.exports = {
+  content: ['./index.html', './boot.js', './src/**/*.jsx'],
   theme: {
     extend: {
       colors: {
@@ -16,6 +23,6 @@ tailwind.config = {
         sans:    ['Manrope', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         mono:    ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
-    }
-  }
-}
+    },
+  },
+};

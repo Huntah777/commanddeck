@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* Prayer times end-to-end: the monthly timetable fetch, what the UI says about
    it, per-prayer offsets, and the rule that a location is only committed to

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { mergeState } from '../functions/api/state.js';
 
 /* End-to-end sync tests. The fake /api/state below runs the app's *real*

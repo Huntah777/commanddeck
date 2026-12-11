@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The DAY STREAK figure in the header. A day counts if enough of that
    day's scheduled habits were done — STREAK_THRESHOLD (74%), not 100%.

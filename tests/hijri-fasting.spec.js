@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { buildTodaysSchedule, fastingInfo, hijriOn } from '../push-worker/index.js';
 
 /* Fasting used to be two weekday numbers seeded into everyone's state —

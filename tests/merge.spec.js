@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { mergeState } from '../functions/api/state.js';
 
 /* Unit tests for the server-side merge — the most safety-critical code in the

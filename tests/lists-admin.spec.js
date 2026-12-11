@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The Task lists tab in Configuration — name/colour/delete plus the
    capture keywords that route a typed task there without it naming the

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { onRequest } from '../functions/api/push.js';
 
 /* GET /api/push — the server's own view of a device's registration.

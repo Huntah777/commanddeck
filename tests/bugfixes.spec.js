@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 test.describe('Bug fixes', () => {
   test('a brand-new local state has no hardcoded personal habits/blocks', async ({ page }) => {

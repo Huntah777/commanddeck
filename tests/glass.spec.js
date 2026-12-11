@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* Liquid Glass (iOS 26, refined in iOS 27): the header and sheets are a
    translucent, blurred material, with a Clear ↔ Tinted slider in

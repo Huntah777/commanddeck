@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* Subtasks: a checklist carried on the task itself, behind a dropdown on
    its row. Only the Tasks and Matrix views offer it — Today's rows stay a

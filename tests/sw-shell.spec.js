@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* The service worker used to serve the app shell cache-first: once a page
    load succeeded, every future navigation was answered straight out of

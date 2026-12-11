@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { buildTodaysSchedule } from '../push-worker/index.js';
 
 /* In-distress mode: when a lot is going on, only the essentials are asked

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { corrections, suggestKeywords, suggestWeights, aiSnapshot } from '../functions/api/learn.js';
 
 /* Learning from being overruled. Every assertion here is about a fact —

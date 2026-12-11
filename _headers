@@ -2,8 +2,8 @@
 # this origin: no inline script, no eval, no inline handlers, no
 # javascript: URLs, so injected markup can never run script. That is why
 # the app is compiled ahead of time (src/app.jsx → app.js) and the small
-# head scripts live in boot.js / tw-config.js. Styles keep 'unsafe-inline'
-# because React style attributes and the Tailwind runtime write styles.
+# head script lives in boot.js. Styles keep 'unsafe-inline' because React
+# style attributes write styles.
 #   img-src https:   Unsplash backgrounds/scenes and YouTube thumbnails
 #   connect-src      prayer times come from api.aladhan.com
 #   frame-src        the Motivation tab's YouTube players

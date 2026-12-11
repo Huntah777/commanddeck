@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* Suggestions in Configuration — what the system learned from being
    overruled, offered as one-tap changes to the rules it files by.

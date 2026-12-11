@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { buildTodaysSchedule, habitNameKey } from '../push-worker/index.js';
 
 /* Blocks linked to habits by title. Book a block named after a habit —

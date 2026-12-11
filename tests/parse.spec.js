@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { classify, resolveDue, matchPerson, matchList, markers, fallbackExtract, daysBetween,
          roomOn, firstDayWithRoom, place, fmtMins } from '../functions/api/parse.js';
 

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 /* Tasks and the Matrix share one tab: a List / Matrix switch at the top of
    the page, and no separate Matrix item in the nav. */

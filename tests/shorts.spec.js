@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFeed, interleave, fetchShorts, shortsPlaylist, feedPlaylist, cacheKey, onRequestGet, CHANNELS, MAX_SECONDS } from '../functions/api/shorts.js';
@@ -624,7 +624,8 @@ test.describe('spoken affirmations', () => {
     await expect.poll(async () => (await engine(page)).ducked).toBe(true);
     await expect.poll(async () => (await engine(page)).ducked).toBe(false);   // a breath between repeats
     expect(fetched[0]).toBe(await page.evaluate((t) => affirmUrl(t), first));
-    expect(fetched[0]).toMatch(/^\/audio\/affirmations\/michael\/you-[a-z0-9-]+\.mp3$/);
+    /* Sessions are shuffled, so which one comes first isn't fixed — only the voice is. */
+    expect(fetched[0]).toMatch(/^\/audio\/affirmations\/michael\/[a-z0-9-]+\.mp3$/);
 
     /* 3 × (300 ms + 1.8 s), then 3 s before the next. */
     await expect.poll(() => clips(page), { timeout: 15_000 }).toBe(4);

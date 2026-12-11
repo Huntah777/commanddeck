@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { buildTodaysSchedule, nextFireAt, staleAfter, salahOffsets, salahMinutes, pushHeaders } from '../push-worker/index.js';
 
 /* The Cron Worker's plan builder decides what gets delivered and when, for
