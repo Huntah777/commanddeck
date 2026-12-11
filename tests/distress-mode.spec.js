@@ -173,4 +173,14 @@ test.describe('in-distress mode', () => {
     await row(page, id).getByTestId('agenda-tick').click();
     await expect.poll(async () => (await stored(page)).logs?.[DAY]?.['h-walk']).toBeTruthy();   // ticks the habit too
   });
+
+  test('the week strip\'s bars count the essentials on a distress day', async ({ page }) => {
+    const logs = { [DAY]: Object.fromEntries(ESSENTIAL.filter(id => id !== 'h-kb').map(id => [id, 1])) };
+    await boot(page, ON({ logs }));
+    const bar = (k) => page.locator(`[data-testid="week-strip-day"][data-date="${k}"] [title$="of habits done"]`);
+    await expect(bar(DAY)).toHaveAttribute('title', '100% of habits done');
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('madinah_v1')); s.admin = {}; localStorage.setItem('madinah_v1', JSON.stringify(s)); });
+    await page.reload();
+    await expect(bar(DAY)).toHaveAttribute('title', '70% of habits done');   // 7 of 10 without the mode
+  });
 });

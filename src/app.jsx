@@ -5964,7 +5964,7 @@ function WeekStrip({ state, sel, setDate }) {
         const k = fmtKey(d);
         const isSel   = sameDay(d, sel);
         const isToday = sameDay(d, now);
-        const hs  = state.habits.filter(h => h.days.includes(d.getDay()));
+        const hs  = habitsDueOn(state, k, d.getDay());   // essentials only on a distress day
         const log = state.logs[k] || {};
         const pct = hs.length ? hs.filter(h => log[h.id]).length / hs.length : null;
         return (
@@ -8987,14 +8987,14 @@ function AdminOverview({ state, setState }) {
   const habitHistory = useMemo(() => rangeBuckets(statsRange).map(b => {
     let sum = 0, count = 0;
     for (const k of b.days) {
-      const hs = state.habits.filter(h => h.days.includes(parseKey(k).getDay()));
+      const hs = habitsDueOn(state, k);
       if (!hs.length) continue;
       const log = state.logs[k] || {};
       sum += hs.filter(h => log[h.id]).length / hs.length;
       count++;
     }
     return { k: b.k, pct: count ? sum / count : 0 };
-  }), [state.logs, state.habits, statsRange]);
+  }), [state.logs, state.habits, statsRange, ...DISTRESS_DEPS(state)]);
 
   /* The shape behind the average. A mean on its own is the one number a
      habit chart cannot be read from — 77% is four perfect days and three
