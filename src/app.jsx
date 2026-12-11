@@ -2154,11 +2154,10 @@ function capacitySnapshot(state, todayKey, nowMin) {
     const d = addDays(parseKey(todayKey), i);
     const k = fmtKey(d), dow = d.getDay();
     const log = state?.logs?.[k] || {};
-    const owed = (state?.habits || []).filter(h =>
-      h.days.includes(dow) && !slotted.has(h.id) && !(i === 0 && log[h.id]));
+    const owed = habitsDueOn(state, k, dow).filter(h => !slotted.has(h.id) && !(i === 0 && log[h.id]));
     out.push({
       d: k,
-      free: freeMinsOn([...blocks, ...salahBlocksCached(state, k)], k, dow, i === 0 ? nowMin : DAY_START_MIN),
+      free: freeMinsOn([...blocks.filter(b => !offAgenda(state, b, k)), ...salahBlocksCached(state, k)], k, dow, i === 0 ? nowMin : DAY_START_MIN),
       habits: owed.length,
       due: (state?.tasks || []).filter(t => !t.done && t.due === k).length,
     });
@@ -2668,6 +2667,8 @@ function buildPlan(state) {
     if (b.alerts !== true) return;
     if (!blockOnDay(b, zonedKey, dow)) return;
     if (blockDone(b, doneToday)) return;
+    /* In distress only the distress agenda alerts; outside it, never. */
+    if (offAgenda(state, b, zonedKey)) return;
     const s = atMins(b.start);
     /* end <= start means the block crosses midnight — anchor the end to the next day */
     const e = atMins(b.end) + (b.end <= b.start ? 24 * 60 * 60000 : 0);
@@ -2687,6 +2688,7 @@ function buildPlan(state) {
   const habitsPaused = holidayOn(state, zonedKey);
   (state.habits || []).forEach(h => {
     if (habitsPaused || !h.reminder || !h.days.includes(dow) || doneToday[h.id]) return;
+    if (habitResting(state, h, zonedKey)) return;   // in distress: only essentials remind
     if (scheduled.has(h.id)) return;
     const [hr, mn] = h.reminder.split(':').map(Number);
     push(`h-${h.id}`, 'Habit reminder', h.name, atHm(hr, mn));
@@ -5120,6 +5122,42 @@ const graceAllowance = (s) => s >= 1 ? Math.floor(s / 3) + 1 : 0;
    whole-value like the other low-edit settings. */
 const holidayOn = (state, k) => (state.admin?.holidays || []).some(h => h.start <= k && (!h.end || k <= h.end));
 const openHoliday = (state) => (state.admin?.holidays || []).find(h => !h.end) || null;
+
+/* In-distress mode — for when a lot is going on: burnout, illness, a hard
+   week. admin.distress: [{ start, end }] exactly like holidays. While it's
+   on, only your essentials (admin.essentials, a list of habit ids) are
+   asked of you: they are what Today, the Habits page, the day's % and the
+   streaks count, and the only habits that remind you. The rest are
+   resting — still there to tick if you manage one, but a missed one is
+   'skip', not 'miss', so nothing breaks. Until you pick your own,
+   essentials are suggested from the names below: prayer, adhkar, Qur'an,
+   a walk, a journal, a workout — the few things that keep you standing. */
+const ESSENTIAL_HINTS = [/fard|salah|salat|prayer/, /adhkar|azkar|dhikr/, /quran/, /walk/, /journal|reflect/,
+  /callisthenic|calisthenic|kettlebell|workout|gym|lift|strength/];
+const distressOn = (state, k) => (state.admin?.distress || []).some(h => h.start <= k && (!h.end || k <= h.end));
+const openDistress = (state) => (state.admin?.distress || []).find(h => !h.end) || null;
+const suggestedEssentials = (habits) =>
+  sortHabits(habits || []).filter(h => ESSENTIAL_HINTS.some(re => re.test(habitNameKey(h.name)))).map(h => h.id);
+const essentialIds = (state) => new Set(Array.isArray(state.admin?.essentials)
+  ? state.admin.essentials : suggestedEssentials(state.habits));
+/* Is this habit resting on day k? Only ever on a distress day. */
+const habitResting = (state, h, k) => distressOn(state, k) && !essentialIds(state).has(h.id);
+/* The habits asked of you on day k: scheduled that weekday, and not resting. */
+const habitsDueOn = (state, k, dow = parseKey(k).getDay()) => {
+  const day = (state.habits || []).filter(h => (h.days || []).includes(dow));
+  if (!distressOn(state, k)) return day;
+  const ess = essentialIds(state);
+  return day.filter(h => ess.has(h.id));
+};
+/* The agenda in distress is a clean slate: everything you'd normally have
+   on it comes off — blocks, habit slots, prayer-anchored habits, booked
+   tasks — and what you add while it's on is marked mode: 'distress' and
+   shows only during distress, never on an ordinary day. Your normal
+   agenda is untouched underneath and returns when you end it. Prayer
+   times aren't blocks and stay. */
+const offAgenda = (state, b, k) =>
+  distressOn(state, k) ? b?.mode !== 'distress' : b?.mode === 'distress';
+const DISTRESS_DEPS = (state) => [state.admin?.distress, state.admin?.essentials];
 function graceRun(days) {
   let streak = 0, forgiven = [];
   for (const { k, out } of days) {
@@ -5163,7 +5201,7 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
 
   /* compute a "today's pillar completion" summary */
   const dayKey = state.ui.selectedDate;
-  const dayHabits = state.habits.filter(h => h.days.includes(sel.getDay()));
+  const dayHabits = habitsDueOn(state, dayKey, sel.getDay());
   const log = state.logs[dayKey] || {};
   const pct = dayHabits.length ? Math.round(dayHabits.filter(h => log[h.id]).length / dayHabits.length * 100) : 0;
 
@@ -5188,14 +5226,15 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
     const days = [];
     for (; fmtKey(cursor) <= selKey; cursor = addDays(cursor, 1)) {
       const k = fmtKey(cursor);
-      const h = state.habits.filter(x => x.days.includes(cursor.getDay()));
+      const h = habitsDueOn(state, k, cursor.getDay());
       const l = state.logs[k] || {};
       const hit = h.length && h.filter(x => l[x.id]).length / h.length >= STREAK_THRESHOLD;
       days.push({ k, out: hit ? 'hit' : (!h.length || k >= today || holidayOn(state, k)) ? 'skip' : 'miss' });
     }
     return graceRun(days);
-  }, [state.logs, state.habits, state.ui.selectedDate, state.admin?.holidays]);
+  }, [state.logs, state.habits, state.ui.selectedDate, state.admin?.holidays, state.admin?.distress, state.admin?.essentials]);
   const holidayToday = holidayOn(state, todayKey());
+  const distressToday = !holidayToday && distressOn(state, todayKey());
   const streak = run.streak;
 
   /* Publish the header's real height so anything else that wants to
@@ -5312,6 +5351,8 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
               </div>
               {holidayToday
                 ? <div data-testid="holiday-on" className="font-mono text-[9px] text-strategy flex items-center gap-0.5 justify-end mt-1"><I.moon className="w-3 h-3"/>PAUSED · HOLIDAY</div>
+                : distressToday
+                ? <div data-testid="distress-on" className="font-mono text-[9px] text-deen flex items-center gap-0.5 justify-end mt-1"><I.shield className="w-3 h-3"/>ESSENTIALS ONLY</div>
                 : <GraceBadge run={run} always className="text-[9px] justify-end mt-1"/>}
             </div>
             <div className="h-10 w-px bg-ink-700"/>
@@ -5378,6 +5419,8 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
             <span className="font-mono text-[10px] tracking-widest text-bone-400 uppercase">streak</span>
             {holidayToday
               ? <span className="font-mono text-[10px] text-strategy flex items-center gap-0.5 ml-1"><I.moon className="w-3 h-3"/>PAUSED</span>
+              : distressToday
+              ? <span data-testid="distress-on-m" className="font-mono text-[10px] text-deen flex items-center gap-0.5 ml-1"><I.shield className="w-3 h-3"/>ESSENTIALS</span>
               : <GraceBadge run={run} always className="text-[10px] ml-1"/>}
           </div>
           <div className="w-px h-5 bg-ink-700"/>
@@ -5614,13 +5657,13 @@ const CAFE_PAUSE = <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill=
 function CafeTodayTop({ state, setState, pomo, setView }) {
   const today = todayKey(), now = new Date(), dow = now.getDay();
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const habits = state.habits.filter(h => h.days.includes(dow));
+  const habits = habitsDueOn(state, today, dow);
   const log = state.logs[today] || {};
   const due = state.tasks.filter(t => !t.done && t.due && t.due <= today)
     .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
   const focused = (state.pomodoroLogs || []).filter(l => l.date === today).reduce((a, l) => a + (Number(l.mins) || 0), 0);
   /* What is still to come today — a block that has finished is history. */
-  const blocks = resolveBlocks(state).filter(b => blockOnDay(b, today, dow) && b.end > nowMin && !b.done)
+  const blocks = resolveBlocks(state).filter(b => blockOnDay(b, today, dow) && !offAgenda(state, b, today) && b.end > nowMin && !b.done)
     .sort((a, b) => a.start - b.start).slice(0, 4);
   const stats = [
     { n: `${habits.filter(h => log[h.id]).length}/${habits.length}`, label: 'Habits ticked' },
@@ -5733,7 +5776,10 @@ function TodayView({ state, setState, pomo, setView }) {
      answers that in a screen where the grid needs scrolling. */
   const openDay  = (k) => { setDate(k); setScope('agenda'); };
 
-  const habitsToday = sortHabits(state.habits).filter(h => h.days.includes(dow));
+  const habitsToday = sortHabits(habitsDueOn(state, dKey, dow));
+  /* In distress: what's scheduled but resting, out of the way but reachable. */
+  const restingToday = distressOn(state, dKey)
+    ? sortHabits(state.habits).filter(h => h.days.includes(dow) && habitResting(state, h, dKey)) : [];
   const log = state.logs[dKey] || {};
   /* A tick stores when it happened and an un-tick is recorded in logsOff,
      rather than a tick being bare presence in logs — see toggleHabitLog.
@@ -5825,7 +5871,14 @@ function TodayView({ state, setState, pomo, setView }) {
             )}
           </div>
         )}
+        {distressOn(state, dKey) && <DistressBanner state={state} setState={setState} dKey={dKey} resting={restingToday.length}/>}
         <HabitChecklist habits={habitsToday} log={log} toggle={toggleHabit} state={state} setState={setState}/>
+        {restingToday.length > 0 && (
+          <details data-testid="resting-habits" className="mt-3 opacity-60">
+            <summary className="cursor-pointer text-[10px] font-mono tracking-widest text-bone-400 mb-2">RESTING · {restingToday.length}</summary>
+            <HabitChecklist habits={restingToday} log={log} toggle={toggleHabit} state={state} setState={setState}/>
+          </details>
+        )}
       </section>
     </div>
   );
@@ -5992,13 +6045,14 @@ const agendaGlyph = (b) => b.isSalah ? null : (b.habitId || b.linkHabitId) ? I.f
 
 function AgendaTimeline({ state, setState, dow, dKey, sel }) {
   const blocks = useMemo(
-    () => resolveBlocks(state).filter(b => blockOnDay(b, dKey, dow)),
-    [state.blocks, state.habits, state.tasks, dKey, dow]);
+    () => resolveBlocks(state).filter(b => blockOnDay(b, dKey, dow) && !offAgenda(state, b, dKey)),
+    [state.blocks, state.habits, state.tasks, dKey, dow, ...DISTRESS_DEPS(state)]);
   const log = state.logs[dKey] || {};
 
   const salah = useDaySalah(state, setState, dKey);
   const salahBlocks = salah.salahBlocks;
-  const anchorBlocks = useMemo(() => habitAnchorBlocksFrom(state.habits, salah.timings, salah.offsets), [state.habits, salah.timings, salah.offsets]);
+  const anchorBlocks = useMemo(() => habitAnchorBlocksFrom(state.habits, salah.timings, salah.offsets).filter(a => !offAgenda(state, a, dKey)),
+    [state.habits, salah.timings, salah.offsets, dKey, ...DISTRESS_DEPS(state)]);
 
   const toggleRow = (b) => setState(s => toggleBlockDone(s, dKey, b));
 
@@ -6037,10 +6091,12 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
             has told you anything. */}
         {!rows.some(r => r.kind === 'block') ? (
           <div className="p-6 text-center">
-            <div className="text-sm text-bone-400 italic">Nothing blocked in for this day.</div>
-            <button onClick={()=>setAdding({ start: 9*60, end: 10*60 })}
+            <div className="text-sm text-bone-400 italic">
+              {distressOn(state, dKey) ? 'A clean slate. Add only your essentials, only when you need them.' : 'Nothing blocked in for this day.'}
+            </div>
+            <button onClick={()=>setAdding({ start: 9*60, end: 10*60 })} data-testid="agenda-add-empty"
               className="btn mt-3 px-3 py-2 rounded-lg border border-ink-700 text-bone-300 text-sm hover:bg-ink-800">
-              Block out some time
+              {distressOn(state, dKey) ? 'Add an essential' : 'Block out some time'}
             </button>
           </div>
         ) : (
@@ -6187,7 +6243,7 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
               <div className="w-10 shrink-0"/>
               <button onClick={()=>setAdding({ start: 9*60, end: 10*60 })} data-testid="agenda-add"
                 className="btn flex-1 flex items-center gap-2 px-2 py-2 rounded-lg border border-dashed border-ink-600 text-bone-400 hover:bg-ink-800/50 text-sm">
-                <I.plus className="w-4 h-4"/> Block out some time
+                <I.plus className="w-4 h-4"/> {distressOn(state, dKey) ? 'Add an essential' : 'Block out some time'}
               </button>
             </div>
           </div>
@@ -6329,8 +6385,8 @@ function Timeline({ state, setState, dow, dKey, sel }) {
   const startHour = 0, endHour = 24;
   const hours = endHour - startHour;
 
-  const blocks = useMemo(() => resolveBlocks(state).filter(b => blockOnDay(b, dKey, dow)),
-    [state.blocks, state.habits, state.tasks, dKey, dow]);
+  const blocks = useMemo(() => resolveBlocks(state).filter(b => blockOnDay(b, dKey, dow) && !offAgenda(state, b, dKey)),
+    [state.blocks, state.habits, state.tasks, dKey, dow, ...DISTRESS_DEPS(state)]);
   const log = state.logs[dKey] || {};
 
   /* Ticking a block off from the grid. Same write the agenda and the
@@ -6342,7 +6398,8 @@ function Timeline({ state, setState, dow, dKey, sel }) {
   const [adding,  setAdding]  = useState(null);
   const salah = useDaySalah(state, setState, dKey);
   const salahBlocks = salah.salahBlocks;
-  const anchorBlocks = useMemo(() => habitAnchorBlocksFrom(state.habits, salah.timings, salah.offsets), [state.habits, salah.timings, salah.offsets]);
+  const anchorBlocks = useMemo(() => habitAnchorBlocksFrom(state.habits, salah.timings, salah.offsets).filter(a => !offAgenda(state, a, dKey)),
+    [state.habits, salah.timings, salah.offsets, dKey, ...DISTRESS_DEPS(state)]);
 
   const layouts = useMemo(() => layoutBlocks([...blocks, ...salahBlocks, ...dropLinkedAnchors(anchorBlocks, blocks)]), [blocks, salahBlocks, anchorBlocks]);
 
@@ -6527,16 +6584,16 @@ function WeekCalendar({ state, setState, sel, setDate, onOpenDay }) {
      different days never collide, so overlap is resolved per day. */
   const columns = useMemo(() => days.map((d, i) => {
     const k = dayKeys[i];
-    const blocks = resolved.filter(b => blockOnDay(b, k, d.getDay()));
+    const blocks = resolved.filter(b => blockOnDay(b, k, d.getDay()) && !offAgenda(state, b, k));
     const salah  = salahByDay[k] || [];
-    const habits = state.habits.filter(h => h.days.includes(d.getDay()));
+    const habits = habitsDueOn(state, k, d.getDay());
     const log    = state.logs[k] || {};
     return {
       d, k, blocks, salah, log,
       layouts: layoutBlocks([...blocks, ...salah]),
       pct: habits.length ? Math.round(habits.filter(h => log[h.id]).length / habits.length * 100) : null,
     };
-  }), [days, dayKeys, resolved, salahByDay, state.habits, state.logs]);
+  }), [days, dayKeys, resolved, salahByDay, state.habits, state.logs, ...DISTRESS_DEPS(state)]);
 
   const [editing, setEditing] = useState(null);
   const [adding,  setAdding]  = useState(null);
@@ -6712,8 +6769,8 @@ function MonthCalendar({ state, sel, onOpenDay }) {
           const k = fmtKey(d);
           const dow = d.getDay();
           const inMonth = d.getMonth() === sel.getMonth();
-          const blocks  = resolved.filter(b => blockOnDay(b, k, dow)).sort((a,b) => a.start - b.start);
-          const habits  = state.habits.filter(h => h.days.includes(dow));
+          const blocks  = resolved.filter(b => blockOnDay(b, k, dow) && !offAgenda(state, b, k)).sort((a,b) => a.start - b.start);
+          const habits  = habitsDueOn(state, k, dow);
           const log     = state.logs[k] || {};
           const doneN   = habits.filter(h => log[h.id]).length;
           const dueN    = state.tasks.filter(t => !t.done && t.due === k).length;
@@ -6886,6 +6943,13 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
      you do here. */
   const task = block?.taskId ? (state.tasks || []).find(t => t.id === block.taskId) : null;
 
+  /* On a distress day the agenda is its own: what you add here is for
+     that period only, and only your essentials can go on it. */
+  const distressBlock = block ? block.mode === 'distress'
+    : !block && distressOn(state, dKey || state.ui.selectedDate || todayKey());
+  const essentialHabits = sortHabits((state.habits || []).filter(h => essentialIds(state).has(h.id)));
+  const [essentialId, setEssentialId] = useState(() => habitByTitle(state.habits, block?.title)?.id || null);
+
   /* What the times as they stand run into. A habit's own prayer anchor
      isn't a clash: a block booked under its name replaces it. */
   const ownHabitId = block?.habitId || habitByTitle(state.habits, title)?.id || null;
@@ -6894,11 +6958,12 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
     return blockClashes({
       start: fromHM(start), end: fromHM(end),
       dows: habit ? habit.days : days, date: task ? date : null,
-      selfId: block?.id, blocks: resolveBlocks(state),
+      selfId: block?.id, blocks: resolveBlocks(state).filter(b => (b.mode === 'distress') === !!distressBlock),
       dayExtras: (dayExtras || []).filter(x => !ownHabitId || x.habitId !== ownHabitId),
       dKey, viewDow: dKey ? parseKey(dKey).getDay() : currentDow,
     });
-  }, [start, end, days, date, title, state.blocks, state.habits, state.tasks, dayExtras, dKey]);
+  }, [start, end, days, date, title, state.blocks, state.habits, state.tasks, dayExtras, dKey, distressBlock]);
+
 
   const save = () => {
     const startM = fromHM(start), endM = fromHM(end);
@@ -6916,6 +6981,20 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
          the resolved one — the title and list on `block` were read off
          the task and writing them back is how a stale twin is born. */
       onSave({ id: block.id, taskId: block.taskId, date, start: startM, end: endM, alerts, modifiedAt: Date.now() });
+      return;
+    }
+    if (distressBlock) {
+      /* Only an essential can go on the distress agenda — named after it,
+         so it's linked: ticking either ticks both. */
+      const h = essentialHabits.find(x => x.id === essentialId);
+      if (!h) { setError('Pick one of your essentials.'); return; }
+      onSave({
+        id: block?.id || `b-${Date.now()}`, mode: 'distress',
+        title: h.name, pillar: h.pillar,
+        start: startM, end: endM,
+        every: days.length ? days : [0,1,2,3,4,5,6],
+        alerts, modifiedAt: Date.now(),
+      });
       return;
     }
     if (!title.trim()) { setError('Give this block a title.'); return; }
@@ -7004,7 +7083,22 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
   }
 
   return (
-    <Modal onClose={onClose} title={isNew ? 'New time block' : 'Edit block'}>
+    <Modal onClose={onClose} title={distressBlock ? (isNew ? 'Add an essential' : 'Edit essential') : isNew ? 'New time block' : 'Edit block'}>
+      {distressBlock ? (
+        <Field label="Which essential">
+          <div className="flex flex-wrap gap-1.5" data-testid="distress-essential-pick">
+            {essentialHabits.map(h => (
+              <button key={h.id} onClick={() => setEssentialId(h.id)} aria-pressed={essentialId === h.id}
+                className={`btn px-2.5 py-1.5 rounded-lg text-xs ${essentialId === h.id ? 'bg-deen/20 text-deen border border-deen/40 font-semibold' : 'border border-ink-700 text-bone-300'}`}>
+                {h.name}
+              </button>
+            ))}
+          </div>
+          <div className="mt-1.5 text-[11px] text-bone-400">
+            Just for while distress mode is on. Your usual agenda comes back when you end it.
+          </div>
+        </Field>
+      ) : (<>
       <Field label="Title">
         <input value={title} onChange={e=>setTitle(e.target.value)} autoFocus list="block-habit-names"
           className="w-full bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100"
@@ -7035,6 +7129,7 @@ function BlockModal({ block, adding, state, onClose, onSave, onDelete, currentDo
           ))}
         </div>
       </Field>
+      </>)}
       <BlockTimeFields start={start} end={end} setStart={setStart} setEnd={setEnd} clashes={clashes}/>
       <Field label="Repeat on">
         <div className="flex gap-1.5 flex-wrap" data-testid="block-days">
@@ -7709,7 +7804,7 @@ function habitStreakRun(state, h, end) {
     const d = addDays(end, -i), k = fmtKey(d);
     const out = !h.days.includes(d.getDay()) ? 'skip'
       : (state.logs[k] || {})[h.id] ? 'hit'
-      : (k === endKey || k >= today || holidayOn(state, k)) ? 'skip' : 'miss';
+      : (k === endKey || k >= today || holidayOn(state, k) || habitResting(state, h, k)) ? 'skip' : 'miss';
     days.push({ k, out });
   }
   return graceRun(days);
@@ -8168,8 +8263,10 @@ function HabitsView({ state, setState }) {
   /* Done sinks to the bottom, so what is left to do is what is under
      your thumb. Array sort is stable, so two undone habits keep the
      order they were placed in. */
-  const due  = sorted.filter(h => inFilter(h) && h.days.includes(dow))
+  const due  = sorted.filter(h => inFilter(h) && h.days.includes(dow) && !habitResting(state, h, dKey))
                      .sort((a, b) => (log[a.id] ? 1 : 0) - (log[b.id] ? 1 : 0));
+  /* In distress: scheduled today, but resting — tickable, not counted. */
+  const resting = sorted.filter(h => inFilter(h) && h.days.includes(dow) && habitResting(state, h, dKey));
   const rest = sorted.filter(h => inFilter(h) && !h.days.includes(dow));
 
   const done = due.filter(h => log[h.id]).length;
@@ -8280,6 +8377,22 @@ function HabitsView({ state, setState }) {
                     ))}
               </div>
 
+              {distressOn(state, dKey) && (
+                <div className="mt-3"><DistressBanner state={state} setState={setState} dKey={dKey} resting={resting.length}/></div>
+              )}
+              {resting.length > 0 && (
+                <div className="mt-6 opacity-70" data-testid="habit-list-resting">
+                  <div className="font-mono text-[10px] tracking-widest text-bone-400 mb-2">RESTING · NOT COUNTED TODAY</div>
+                  <div className="space-y-2">
+                    {resting.map(h => (
+                      <HabitRow key={h.id} h={h} state={state} sel={sel} on={!!log[h.id]}
+                        onToggle={()=>toggle(h.id)} onEdit={()=>setEditing(h)}
+                        onTogglePrayer={p => toggle(fardSalahId(p))}/>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Habits that don't run today still belong on this page — it is
                   where you come to find and edit one, and a habit you can't see
                   is a habit you can't fix. They just don't get a tick. */}
@@ -8329,7 +8442,7 @@ function HabitRow({ h, state, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
   const selKey = fmtKey(sel);
 
   const days   = useMemo(() => habitWindow(state, h, sel, HABIT_WINDOW_DAYS), [state.logs, h.id, h.days, selKey]);
-  const run    = useMemo(() => habitStreakRun(state, h, sel), [state.logs, h.id, h.days, selKey, state.admin?.holidays]);
+  const run    = useMemo(() => habitStreakRun(state, h, sel), [state.logs, h.id, h.days, selKey, state.admin?.holidays, state.admin?.distress, state.admin?.essentials]);
   const streak = run.streak;
   const [msLevel1, , msLocked] = habitMilestoneThresholds(h);
   const sched      = days.filter(d => d.scheduled);
@@ -9221,6 +9334,7 @@ function AdminView({ state, setState, hydrate, theme, setTheme, background, chan
           <>
             <SectionHeading kicker={section.kicker} title={section.title} sub={section.sub}/>
             <HolidayCard state={state} setState={setState}/>
+            <DistressCard state={state} setState={setState}/>
             <AdminCard state={state} setState={setState}/>
             <SalahCard state={state} setState={setState}/>
           </>
@@ -10015,6 +10129,105 @@ function HolidayCard({ state, setState }) {
         <div className="text-xs font-mono text-bone-500 mt-3">
           Last: {past.map(h => h.start === h.end ? fmt(h.start) : `${fmt(h.start)} – ${fmt(h.end)}`).join(' · ')}
         </div>
+      )}
+    </div>
+  );
+}
+
+/* Same rules as holidays: one open at a time, ended on yesterday, a
+   start can be back-dated. Starting it with no list of your own saves the
+   suggested one, so a habit added mid-crisis doesn't quietly join it. */
+const startDistress = (state, start) => ({
+  ...state,
+  admin: {
+    ...state.admin,
+    essentials: Array.isArray(state.admin?.essentials) ? state.admin.essentials : suggestedEssentials(state.habits),
+    distress: [...(state.admin?.distress || []).filter(h => h.end), { start }],
+  },
+});
+const endDistress = (state) => {
+  const today = todayKey(), yesterday = fmtKey(addDays(parseKey(today), -1));
+  return {
+    ...state,
+    admin: { ...state.admin, distress: (state.admin?.distress || [])
+      .filter(h => h.end || h.start < today)
+      .map(h => h.end ? h : { ...h, end: yesterday }) },
+  };
+};
+const toggleEssential = (state, id) => {
+  const cur = [...essentialIds(state)];
+  return { ...state, admin: { ...state.admin, essentials: cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id] } };
+};
+
+function DistressBanner({ state, setState, dKey, resting }) {
+  return (
+    <div data-testid="distress-banner" className="card-soft p-3 mb-3 flex items-center gap-2 text-sm text-bone-300">
+      <I.shield className="w-4 h-4 text-deen shrink-0"/>
+      <span className="flex-1">
+        Just the essentials. {resting ? `${resting} habit${resting === 1 ? ' is' : 's are'} resting — ` : ''}
+        nothing missed counts against you. Look after yourself.
+      </span>
+      {openDistress(state) && dKey === todayKey() && (
+        <button onClick={() => setState(endDistress)}
+          className="btn shrink-0 px-2.5 py-1 rounded-lg text-xs font-mono border border-ink-700 hover:bg-ink-800">END</button>
+      )}
+    </div>
+  );
+}
+
+function DistressCard({ state, setState }) {
+  const open = openDistress(state);
+  const [from, setFrom] = useState(todayKey());
+  const ess = essentialIds(state);
+  const custom = Array.isArray(state.admin?.essentials);
+  const fmt = (k) => parseKey(k).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const habits = sortHabits(state.habits || []);
+
+  return (
+    <div className="card p-5" data-testid="distress-card">
+      <div className="text-[10px] font-mono tracking-widest text-bone-400">IN-DISTRESS MODE</div>
+      <div className="font-display text-xl text-bone-100 mt-1 mb-1">Just the essentials</div>
+      <div className="text-sm text-bone-400 mb-3">
+        For when a lot is going on. Only your essentials are asked of you: they're what Today shows,
+        what counts towards the day and your streaks, and the only habits that remind you. The rest
+        rest — tick one if you manage it, but missing it costs nothing.
+      </div>
+      {open ? (
+        <div className="flex items-center gap-2 flex-wrap mb-4">
+          <span className="text-sm text-deen flex items-center gap-1.5">
+            <I.shield className="w-4 h-4"/>
+            {open.start > todayKey() ? `Starts ${fmt(open.start)}` : `On since ${fmt(open.start)}`}
+          </span>
+          <button onClick={() => setState(endDistress)}
+            className="btn px-3 py-2 rounded-lg text-sm border border-combat/40 text-combat hover:bg-combat/10">
+            End distress mode
+          </button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 flex-wrap mb-4">
+          <span className="text-xs text-bone-400 shrink-0">From</span>
+          <input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="Distress mode start"
+            className="bg-ink-800 border border-ink-700 rounded-lg px-3 py-2 text-bone-100 text-sm"/>
+          <button onClick={() => from && setState(s => startDistress(s, from))}
+            className="btn px-3 py-2 rounded-lg text-sm border border-ink-700 hover:bg-ink-800 text-bone-300">
+            Start distress mode
+          </button>
+        </div>
+      )}
+      <div className="text-[10px] font-mono tracking-widest text-bone-400 mb-2">
+        ESSENTIALS · {habits.filter(h => ess.has(h.id)).length}{custom ? '' : ' · SUGGESTED'}
+      </div>
+      <div className="flex flex-wrap gap-1.5" data-testid="essentials">
+        {habits.map(h => (
+          <button key={h.id} onClick={() => setState(s => toggleEssential(s, h.id))} aria-pressed={ess.has(h.id)}
+            className={`btn px-2.5 py-1.5 rounded-lg text-xs ${ess.has(h.id) ? 'bg-deen/20 text-deen border border-deen/40 font-semibold' : 'border border-ink-700 text-bone-400'}`}>
+            {h.name}
+          </button>
+        ))}
+      </div>
+      {custom && (
+        <button onClick={() => setState(s => ({ ...s, admin: { ...s.admin, essentials: suggestedEssentials(s.habits) } }))}
+          className="text-[10px] font-mono tracking-wider text-bone-400 hover:text-bone-100 mt-2">RESET TO SUGGESTED</button>
       )}
     </div>
   );

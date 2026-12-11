@@ -63,6 +63,9 @@ const RELAXED_LATE_MS = 2 * 60 * 60_000;
    habitByTitle): a plain block named the same as a habit, case, spacing and
    punctuation aside, shares the habit's tick. Here that means its alerts
    are skipped once the habit is ticked, like a habit's own slot. */
+/* Mirrors ESSENTIAL_HINTS in src/app.jsx (in-distress mode). */
+export const ESSENTIAL_HINTS = [/fard|salah|salat|prayer/, /adhkar|azkar|dhikr/, /quran/, /walk/, /journal|reflect/,
+  /callisthenic|calisthenic|kettlebell|workout|gym|lift|strength/];
 export const habitNameKey = (t) => String(t || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, '');
 const habitByTitle = (habits, title) => {
@@ -529,11 +532,21 @@ export async function buildTodaysSchedule(state, tz, parts) {
      alerts are skipped — they exist to get it done, and buzzing about
      something already done is how people learn to ignore the buzzing. */
   const doneToday = state.logs?.[todayKey] || {};
+  /* In distress (admin.distress, same shape as holidays) only the
+     essentials remind — same rule as the app's buildPlan. Until a list is
+     saved, the app suggests one; the worker mirrors that suggestion. */
+  const inDistress = (state.admin?.distress || []).some(x => x.start <= todayKey && (!x.end || todayKey <= x.end));
+  const essentials = new Set(Array.isArray(state.admin?.essentials) ? state.admin.essentials
+    : (state.habits || []).filter(h => ESSENTIAL_HINTS.some(re => re.test(habitNameKey(h.name)))).map(h => h.id));
+  const resting = (id) => !!id && inDistress && !essentials.has(id);
   for (const b of resolveBlocks(state)) {
     if (b.alerts !== true) continue;
     if (!blockOnDay(b, todayKey, dow)) continue;
     if (b.habitId && doneToday[b.habitId]) continue;
     if (b.linkHabitId && doneToday[b.linkHabitId]) continue;
+    /* In distress the agenda is its own (blocks marked mode: 'distress');
+       outside it those never show. Same rule as the app's offAgenda. */
+    if (inDistress ? b.mode !== 'distress' : b.mode === 'distress') continue;
     if (b.taskId && b.done) continue;
     const s = zonedHmToUtcMs(y, mo, d, Math.floor(b.start / 60), b.start % 60, tz);
     let   e = zonedHmToUtcMs(y, mo, d, Math.floor(b.end   / 60), b.end   % 60, tz);
@@ -554,6 +567,7 @@ export async function buildTodaysSchedule(state, tz, parts) {
   const habitsPaused = (state.admin?.holidays || []).some(hol => hol.start <= todayKey && (!hol.end || todayKey <= hol.end));
   for (const h of state.habits || []) {
     if (habitsPaused || !h.reminder || !h.days?.includes(dow) || doneToday[h.id]) continue;
+    if (resting(h.id)) continue;
     if (scheduled.has(h.id)) continue;
     const [hh, mm] = h.reminder.split(':').map(Number);
     push(`h-${h.id}`, 'Habit reminder', h.name, zonedHmToUtcMs(y, mo, d, hh, mm, tz));
