@@ -119,4 +119,50 @@ test.describe('Breathe', () => {
     await expect(page.getByTestId('breathe-length-8')).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('breathe-cue-tone')).toHaveAttribute('aria-checked', 'true');
   });
+
+  const engine = (page) => page.evaluate(() => Beats.inspect());
+  const beatHz = async (page) => { const e = await engine(page); return e.playing ? Math.round((e.right - e.left) * 10) / 10 : null; };
+
+  test('each exercise suggests a beat; play it, and the breathing and cues run over it', async ({ page }) => {
+    const fetched = await boot(page);
+    await page.getByTestId('breathe-pattern-box').click();
+    await expect(page.getByTestId('breathe-beat-name')).toContainText('10 Hz · Calm focus');
+    await page.getByTestId('breathe-beat').click();
+    await expect.poll(() => beatHz(page)).toBe(10);
+    await expect(page.getByTestId('breathe-beat')).toHaveText('Playing · Stop');
+
+    await page.getByTestId('breathe-cue-voice').click();
+    await page.getByTestId('breathe-toggle').click();
+    await page.clock.runFor(4_100);
+    await expect(phase(page)).toHaveText('Hold');
+    expect(await beatHz(page)).toBe(10);                                   // still playing under it
+    await expect.poll(() => fetched).toContain('/audio/breath/michael/hold.mp3');
+    expect((await engine(page)).ducked).toBe(false);                     // cues don't pull the beat down
+
+    await page.getByTestId('breathe-beat').click();                       // stop
+    await expect.poll(async () => (await engine(page)).playing).toBe(false);
+    await expect(phase(page)).toHaveText('Hold');                          // the breathing carries on
+  });
+
+  test('another beat already playing: switch to this exercise\'s', async ({ page }) => {
+    await boot(page);
+    await page.getByTestId('breathe-pattern-coherent').click();
+    await page.getByTestId('breathe-beat').click();
+    await expect.poll(() => beatHz(page)).toBe(6);
+    await page.getByTestId('breathe-pattern-box').click();
+    await expect(page.getByTestId('breathe-beat')).toHaveText('Switch from 6 Hz');
+    await page.getByTestId('breathe-beat').click();
+    await expect.poll(() => beatHz(page)).toBe(10);
+  });
+
+  test('"Start it with the breathing" starts the suggested beat with the session, and is remembered', async ({ page }) => {
+    await boot(page);
+    await page.getByTestId('breathe-pattern-478').click();
+    await page.getByTestId('breathe-cue-off').click();
+    await page.getByTestId('breathe-with-beat').check();
+    expect(await beatHz(page)).toBe(null);
+    await page.getByTestId('breathe-toggle').click();
+    await expect.poll(() => beatHz(page)).toBe(4);
+    expect(await page.evaluate(() => localStorage.getItem('cd.breathe.withBeat'))).toBe('1');
+  });
 });
