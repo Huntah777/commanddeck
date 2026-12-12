@@ -12426,6 +12426,218 @@ function AffirmationsPlayer({ muted, onSpeaking, beatsPlaying }) {
   );
 }
 
+/* ── BREATHE ──────────────────────────────────────────────────────
+   Guided breathing, picked by what you want from it. Each pattern is a
+   cycle of phases — in, a top-up sip, hold, out — repeated for a
+   length of 1, 3 or 5 minutes (4-7-8 counts rounds instead: it is meant
+   to be short). Cues are spoken in your affirmations voice (Kokoro clips,
+   scripts/render-breath-cues.py), or a soft tone, or nothing; the circle
+   carries the rhythm either way. Timed from a start instant, like the
+   focus timer, so a slow frame never stretches a breath. Nothing here
+   asks you to over-breathe: no hyperventilation patterns, which can make
+   people dizzy. */
+const BREATH_PATTERNS = [
+  { id: 'box', name: 'Box breathing', goal: 'Focus under pressure', color: '#22d3ee',
+    why: 'Even counts of four: in, hold, out, hold. Used by soldiers and first responders to stay steady.',
+    phases: [['in', 4], ['hold', 4], ['out', 4], ['hold', 4]] },
+  { id: 'sigh', name: 'Cyclic sighing', goal: 'Stress relief, fast', color: '#10b981',
+    why: 'A deep breath in, a short sip more, then a long slow breath out. In a Stanford study, five minutes a day lifted mood and eased anxiety.',
+    phases: [['in', 2], ['top', 1], ['out', 6]] },
+  { id: 'coherent', name: 'Coherent breathing', goal: 'Balance and calm', color: '#a78bfa',
+    why: 'About five and a half breaths a minute, where breath and heart rate fall into step. Steady and easy to keep up.',
+    phases: [['in', 5.5], ['out', 5.5]] },
+  { id: 'exhale', name: 'Long exhale', goal: 'Calm anxiety', color: '#f59e0b',
+    why: 'Breathing out for longer than in slows the heart and settles the nervous system.',
+    phases: [['in', 4], ['out', 6]] },
+  { id: '478', name: '4-7-8', goal: 'Wind down for sleep', color: '#818cf8',
+    why: 'In for 4, hold for 7, out for 8. Short by design: start with four rounds, and stop if you feel light-headed.',
+    phases: [['in', 4], ['hold', 7], ['out', 8]], rounds: [4, 8] },
+];
+const BREATH_MINUTES = [1, 3, 5];
+const BREATH_WORDS = { in: 'Breathe in', top: 'Sip in', hold: 'Hold', out: 'Breathe out' };
+const BREATH_SCALE = { in: 1, top: 1, out: 0.45 };      /* hold keeps the size it reached */
+const BREATH_CUES = ['in', 'top', 'hold', 'out', 'done'];
+const BREATH_PATTERN_KEY = 'cd.breathe.pattern', BREATH_LENGTH_KEY = 'cd.breathe.length', BREATH_CUE_KEY = 'cd.breathe.cue';
+const breathUrl = (cue, voiceId) => `/audio/breath/${voiceId}/${cue}.mp3`;
+const readLS = (k, ok, d) => { try { const v = localStorage.getItem(k); return ok(v) ? v : d; } catch { return d; } };
+/* The session: how many rounds, and how long the whole thing lasts. */
+const breathPlan = (p, lengthId) => {
+  const cycle = p.phases.reduce((a, [, s]) => a + s, 0);
+  const rounds = p.rounds
+    ? (p.rounds.includes(Number(lengthId)) ? Number(lengthId) : p.rounds[0])
+    : Math.max(1, Math.round((Number(lengthId) || 3) * 60 / cycle));
+  return { cycle, rounds, total: rounds * cycle };
+};
+/* Where in the session `t` seconds falls. */
+const breathAt = (p, plan, t) => {
+  if (t >= plan.total) return { done: true, round: plan.rounds, phase: p.phases.length - 1, left: 0 };
+  const round = Math.floor(t / plan.cycle);
+  let r = t - round * plan.cycle, i = 0;
+  while (r >= p.phases[i][1]) { r -= p.phases[i][1]; i++; }
+  return { done: false, round, phase: i, left: p.phases[i][1] - r };
+};
+/* A soft chime: higher going in, lower going out, in between to hold. */
+const ToneCue = (() => {
+  let ctx = null;
+  const ensure = () => {
+    if (ctx && ctx.state !== 'closed') return ctx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    return (ctx = AC ? new AC() : null);
+  };
+  return {
+    unlock() { ensure()?.resume().catch(() => {}); },
+    play(kind) {
+      const c = ensure(); if (!c) return;
+      const f = { in: 528, top: 594, hold: 440, out: 352, done: 528 }[kind] || 440;
+      const o = c.createOscillator(), g = c.createGain(), t = c.currentTime;
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.2);
+      o.connect(g).connect(c.destination); o.start(t); o.stop(t + 1.3);
+    },
+  };
+})();
+
+function BreathePlayer({ muted, beatsPlaying }) {
+  const [patternId, setPatternId] = useState(() => readLS(BREATH_PATTERN_KEY, v => BREATH_PATTERNS.some(p => p.id === v), 'box'));
+  const [lengthId, setLengthId] = useState(() => readLS(BREATH_LENGTH_KEY, v => !!v, '3'));
+  const [cue, setCue] = useState(() => readLS(BREATH_CUE_KEY, v => ['voice', 'tone', 'off'].includes(v), 'voice'));
+  const p = BREATH_PATTERNS.find(x => x.id === patternId) || BREATH_PATTERNS[0];
+  const lengths = p.rounds ? p.rounds.map(n => ({ id: String(n), label: `${n} rounds` }))
+                           : BREATH_MINUTES.map(m => ({ id: String(m), label: `${m} min` }));
+  const lenId = lengths.some(l => l.id === lengthId) ? lengthId : lengths[0].id;
+  const plan = breathPlan(p, lenId);
+
+  /* elapsed = banked + (now − since) while running. */
+  const [run, setRun] = useState({ running: false, since: 0, banked: 0, started: false });
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!run.running) return;
+    const t = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(t);
+  }, [run.running]);
+  const elapsed = run.banked + (run.running ? Math.max(0, now - run.since) : 0) / 1000;
+  const at = breathAt(p, plan, run.started ? elapsed : 0);
+  const finished = run.started && at.done;
+  const [kind] = p.phases[at.phase];
+
+  const reset = () => setRun({ running: false, since: 0, banked: 0, started: false });
+  const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  const choosePattern = (id) => { setPatternId(id); store(BREATH_PATTERN_KEY, id); reset(); };
+  const chooseLength = (id) => { setLengthId(id); store(BREATH_LENGTH_KEY, id); reset(); };
+  const chooseCue = (v) => { setCue(v); store(BREATH_CUE_KEY, v); };
+  const toggle = () => {
+    AffirmAudio.unlock(); ToneCue.unlock();
+    const t = Date.now(); setNow(t);
+    if (finished || !run.started) { setRun({ running: true, since: t, banked: 0, started: true }); return; }
+    setRun(r => r.running ? { ...r, running: false, banked: r.banked + (t - r.since) / 1000 } : { ...r, running: true, since: t });
+  };
+  useEffect(() => { if (finished && run.running) setRun(r => ({ ...r, running: false, banked: plan.total })); }, [finished]);
+
+  /* A cue at every change of phase, and one to close. */
+  const voiceId = readAffirmVoice();
+  const sayCue = (c) => {
+    if (muted || cue === 'off') return;
+    if (cue === 'tone') { ToneCue.play(c); return; }
+    AffirmAudio.play(breathUrl(c, voiceId), { onstart() {}, onend() {}, onfail: () => ToneCue.play(c) });
+  };
+  useEffect(() => {
+    if (!run.running || finished) return;
+    sayCue(kind);
+    try { navigator.vibrate?.(kind === 'hold' ? 20 : 40); } catch {}
+  }, [run.running, at.round, at.phase]);
+  useEffect(() => { if (finished) sayCue('done'); }, [finished]);
+  useEffect(() => { if (cue === 'voice') BREATH_CUES.forEach(c => AffirmAudio.preload(breathUrl(c, voiceId))); }, [cue, voiceId]);
+
+  /* The circle: grows on the way in, holds, shrinks on the way out. */
+  const prevScale = p.phases.slice(0, at.phase).reduce((s, [k]) => BREATH_SCALE[k] ?? s, 0.45);
+  const scale = !run.started || finished ? 0.45
+    : kind === 'in' && p.phases[at.phase + 1]?.[0] === 'top' ? 0.85
+    : BREATH_SCALE[kind] ?? prevScale;
+  const secs = p.phases[at.phase][1];
+  const left = Math.max(0, Math.round(plan.total - (run.started ? Math.min(elapsed, plan.total) : 0)));
+
+  return (
+    <div data-testid="breathe" className="h-full overflow-y-auto no-scrollbar px-6 pb-10 text-center"
+      style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 76px)', background: `radial-gradient(ellipse at 50% 35%, ${p.color}26, transparent 65%), #000` }}>
+      <div role="radiogroup" aria-label="Breathing exercise" className="mx-auto max-w-2xl grid grid-cols-2 sm:grid-cols-3 gap-2">
+        {BREATH_PATTERNS.map(x => (
+          <button key={x.id} role="radio" aria-checked={x.id === p.id} onClick={() => choosePattern(x.id)}
+            data-testid={`breathe-pattern-${x.id}`}
+            className="btn rounded-xl px-3 py-2 text-left"
+            style={{ background: x.id === p.id ? `${x.color}2e` : 'rgba(255,255,255,.07)', border: `1px solid ${x.id === p.id ? x.color : 'transparent'}` }}>
+            <div className="text-[11px] font-mono tracking-wider uppercase" style={{ color: x.color }}>{x.goal}</div>
+            <div className="text-[13px] font-semibold leading-tight mt-0.5">{x.name}</div>
+          </button>
+        ))}
+      </div>
+      <p className="mx-auto max-w-md mt-3 text-[12px] text-white/60 leading-snug" data-testid="breathe-why">{p.why}</p>
+
+      <div className="relative mx-auto my-6 grid place-items-center" style={{ width: 260, height: 260 }}>
+        <div aria-hidden="true" className="absolute rounded-full" style={{ inset: 0, border: `1px solid ${p.color}40` }}/>
+        <div aria-hidden="true" data-testid="breathe-circle" data-scale={scale} className="absolute rounded-full"
+          style={{ inset: 0, background: `radial-gradient(circle, ${p.color}aa, ${p.color}33 70%)`,
+                   transform: `scale(${scale})`, transition: `transform ${run.running ? secs : 0.6}s ease-in-out` }}/>
+        <div className="relative" aria-live="polite">
+          {finished ? (
+            <div data-testid="breathe-finished">
+              <div className="text-[22px] font-semibold">Well done</div>
+              <div className="text-[12px] text-white/70 mt-1">{plan.rounds} rounds</div>
+            </div>
+          ) : (
+            <>
+              <div data-testid="breathe-phase" className="text-[24px] font-semibold">{run.started ? BREATH_WORDS[kind] : 'Ready'}</div>
+              <div data-testid="breathe-count" className="text-[40px] font-mono tabular-nums leading-none mt-1">
+                {run.started ? Math.ceil(at.left) : p.phases.map(([, s]) => s).join('·')}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <p className="text-[11px] font-mono text-white/50 tabular-nums" data-testid="breathe-progress">
+        ROUND {Math.min(at.round + 1, plan.rounds)} / {plan.rounds} · {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} LEFT
+      </p>
+
+      <div className="mt-4 flex justify-center">
+        <button onClick={toggle} data-testid="breathe-toggle"
+          aria-label={finished ? 'Breathe again' : run.running ? 'Pause' : run.started ? 'Resume' : 'Start breathing'}
+          className="btn rounded-full grid place-items-center" style={{ width: 76, height: 76, background: '#fff', color: '#000' }}>
+          {finished ? <I.refresh className="w-8 h-8"/>
+            : run.running
+            ? <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+            : <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true" style={{ marginLeft: 4 }}><path d="M7 4.5v15l13-7.5z"/></svg>}
+        </button>
+      </div>
+
+      <div role="radiogroup" aria-label="Session length" className="mt-6 mx-auto w-fit flex rounded-full p-1" style={{ background: 'rgba(255,255,255,.08)' }}>
+        {lengths.map(l => (
+          <button key={l.id} role="radio" aria-checked={lenId === l.id} onClick={() => chooseLength(l.id)} data-testid={`breathe-length-${l.id}`}
+            className="btn rounded-full px-4 py-1.5 text-[12px] font-semibold"
+            style={{ background: lenId === l.id ? p.color : 'transparent', color: lenId === l.id ? '#000' : 'rgba(255,255,255,.75)' }}>
+            {l.label}
+          </button>
+        ))}
+      </div>
+      <div role="radiogroup" aria-label="Cues" className="mt-3 mx-auto w-fit flex rounded-full p-1" style={{ background: 'rgba(255,255,255,.08)' }}>
+        {[['voice', 'Voice'], ['tone', 'Tone'], ['off', 'Silent']].map(([id, label]) => (
+          <button key={id} role="radio" aria-checked={cue === id} onClick={() => chooseCue(id)} data-testid={`breathe-cue-${id}`}
+            className="btn rounded-full px-4 py-1.5 text-[12px] font-semibold"
+            style={{ background: cue === id ? '#fff' : 'transparent', color: cue === id ? '#000' : 'rgba(255,255,255,.75)' }}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {!beatsPlaying && (
+        <button onClick={() => { Beats.set({ beat: p.id === '478' ? 4 : p.id === 'box' ? 10 : 6 }); Beats.start(); }} data-testid="breathe-beat"
+          className="btn mt-5 mx-auto flex items-center gap-2 rounded-full px-4 py-2 text-[12px] font-semibold"
+          style={{ background: `${p.color}2e`, color: p.color, border: `1px solid ${p.color}73` }}>
+          <I.headphones className="w-4 h-4"/> Play under a {p.id === '478' ? '4 Hz' : p.id === 'box' ? '10 Hz' : '6 Hz'} beat
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ShortsBeatsPanel({ duckOn, onDuck, onClose }) {
   const { playing, suspended, cfg } = useBeats();
   const band = beatBand(cfg.beat);
@@ -12512,7 +12724,7 @@ function ShortsView({ state, setState, onExit }) {
   const [beatsOpen, setBeatsOpen] = useState(false);
   const [duckOn, setDuckOn] = useState(readShortsDuck);
   const [talking, setTalking] = useState(false);
-  /* Videos, or spoken affirmations. */
+  /* Videos, spoken affirmations, or guided breathing. */
   const [mode, setMode] = useState('videos');
   const switchMode = (m) => { setTalking(false); setMode(m); };
   const changeDuck = (on) => { setDuckOn(on); try { localStorage.setItem(SHORTS_DUCK_KEY, on ? '1' : '0'); } catch {} };
@@ -12570,12 +12782,13 @@ function ShortsView({ state, setState, onExit }) {
   useEffect(() => {
     const onKey = (e) => {
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+      if (mode !== 'videos') return;   // the feed's keys; affirmations and breathing have their own page
       if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); goTo(Math.min(active + 1, feed.length - 1)); }
       if (e.key === 'ArrowUp'   || e.key === 'k') { e.preventDefault(); goTo(Math.max(active - 1, 0)); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, feed.length, goTo]);
+  }, [active, feed.length, goTo, mode]);
 
   return (
     /* The whole screen, over the app's header and tabs — the player is the page. */
@@ -12609,6 +12822,14 @@ function ShortsView({ state, setState, onExit }) {
             style={{ background: mode === 'affirm' ? '#10b981' : 'rgba(0,0,0,.5)', color: mode === 'affirm' ? '#000' : '#fff', backdropFilter: 'blur(8px)' }}>
             <I.star className="w-5 h-5"/><span className="hidden sm:inline">Affirmations</span>
           </button>
+          <button onClick={() => switchMode(mode === 'breathe' ? 'videos' : 'breathe')} aria-pressed={mode === 'breathe'}
+            data-testid="shorts-breathe" aria-label={mode === 'breathe' ? 'Back to videos' : 'Breathe'} title="Breathe"
+            className="btn h-11 min-w-11 px-3 rounded-full flex items-center justify-center gap-1.5 text-[13px] font-semibold"
+            style={{ background: mode === 'breathe' ? '#22d3ee' : 'rgba(0,0,0,.5)', color: mode === 'breathe' ? '#000' : '#fff', backdropFilter: 'blur(8px)' }}>
+            <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" opacity=".6"/><circle cx="12" cy="12" r="10.5" opacity=".3"/>
+            </svg><span className="hidden sm:inline">Breathe</span>
+          </button>
           <button onClick={() => setBeatsOpen(o => !o)} aria-expanded={beatsOpen} data-testid="shorts-beats"
             aria-label={beats.playing ? `Binaural beats: ${fmtHz(beats.cfg.beat)} playing` : 'Binaural beats'}
             title="Binaural beats"
@@ -12628,6 +12849,8 @@ function ShortsView({ state, setState, onExit }) {
 
         {mode === 'affirm' ? (
           <AffirmationsPlayer muted={muted} onSpeaking={setTalking} beatsPlaying={beats.playing}/>
+        ) : mode === 'breathe' ? (
+          <BreathePlayer muted={muted} beatsPlaying={beats.playing}/>
         ) : !savedOnly && shorts === null ? (
           <div className="h-full grid place-items-center text-sm text-white/70" data-testid="shorts-loading">Loading…</div>
         ) : !feed.length ? (
