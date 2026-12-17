@@ -144,38 +144,6 @@ test.describe('the block editor', () => {
 });
 
 test.describe('the inline pickers', () => {
-  test('putting a habit on the day from the checklist: off, then on', async ({ page }) => {
-    await boot(page);
-    await page.getByRole('button', { name: 'Add Fajr in jama to the calendar' }).click();
-    const picker = page.getByTestId('habit-slot-picker');
-    await expect(picker.getByTestId('block-alerts')).toHaveAttribute('aria-pressed', 'false');
-
-    await picker.getByTestId('block-alerts').click();
-    await expect(picker.getByTestId('block-alerts')).toHaveAttribute('aria-pressed', 'true');
-    await picker.getByRole('button', { name: 'ADD', exact: true }).click();
-
-    await expect.poll(async () => (await blockOf(page, b => b.habitId === 'h-fajr'))?.alerts, { timeout: 10_000 }).toBe(true);
-  });
-
-  test('left alone it adds the habit without alerts', async ({ page }) => {
-    await boot(page);
-    await page.getByRole('button', { name: 'Add Fajr in jama to the calendar' }).click();
-    await page.getByTestId('habit-slot-picker').getByRole('button', { name: 'ADD', exact: true }).click();
-    await expect.poll(async () => (await blockOf(page, b => b.habitId === 'h-fajr'))?.alerts, { timeout: 10_000 }).toBe(false);
-  });
-
-  test('moving a slot keeps the setting it had', async ({ page }) => {
-    await boot(page, STATE({ blocks: [{ id: 'b-h-fajr', habitId: 'h-fajr', start: 360, end: 390, alerts: true }] }));
-    await page.getByRole('button', { name: 'Reschedule Fajr in jama' }).click();
-    const picker = page.getByTestId('habit-slot-picker');
-    await expect(picker.getByTestId('block-alerts')).toHaveAttribute('aria-pressed', 'true');
-    await picker.getByLabel('Time for Fajr in jama').fill('06:30');
-    await picker.getByRole('button', { name: 'MOVE', exact: true }).click();
-
-    await expect.poll(async () => (await blockOf(page, b => b.habitId === 'h-fajr'))?.start, { timeout: 10_000 }).toBe(390);
-    expect((await blockOf(page, b => b.habitId === 'h-fajr')).alerts).toBe(true);
-  });
-
   test('a task, too', async ({ page }) => {
     await boot(page);
     await page.getByRole('button', { name: 'Add Finish the quarterly report to the calendar' }).click();

@@ -349,7 +349,7 @@ test.describe('a session aimed at a habit ticks it off', () => {
     await page.getByLabel('Habit').selectOption({ label: 'Fajr' });
   };
 
-  test('finishing the session ticks it, visibly, on the Today checklist too', async ({ page }) => {
+  test('finishing the session ticks it, visibly, on Today too', async ({ page }) => {
     await boot(page);
     await aimAtFajr(page);
     await start(page).click();
@@ -357,11 +357,8 @@ test.describe('a session aimed at a habit ticks it off', () => {
 
     await expect.poll(async () => (await logs(page))['2026-07-29']?.['h-fajr'], { timeout: 10_000 }).toBeTruthy();
 
-    /* Scoped to the checklist rather than the whole tab — the agenda's
-       habit chips carry the same "Untick Fajr" label, and this is
-       specifically about the checklist agreeing. */
     await goTab(page, 'Today');
-    await expect(page.getByTestId('checklist-habit').getByRole('button', { name: 'Untick Fajr' })).toBeVisible();
+    await expect(page.getByTestId('habit-chip').filter({ hasText: 'Fajr' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('aimed at the whole pillar, there is no single habit to tick', async ({ page }) => {

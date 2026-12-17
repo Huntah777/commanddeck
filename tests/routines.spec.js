@@ -71,10 +71,11 @@ test.describe('the routine due now', () => {
     await expect(routine(page, 'h-walk')).toHaveCount(0);
   });
 
-  test('it is on Today too, under the habit', async ({ page }) => {
+  test('Today keeps to the chips — routines live on the Habits tab', async ({ page }) => {
     await boot(page, { at: `${WED}T19:30:00`, day: WED, view: 'today' });
-    await expect(page.getByTestId('checklist-habit').filter({ hasText: 'Skincare' }).getByTestId('routine-name'))
-      .toHaveText('Retinol night');
+    await expect(page.getByTestId('habit-chip').filter({ hasText: 'Skincare' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Habits', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('routine')).toHaveCount(0);
   });
 });
 

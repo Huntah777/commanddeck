@@ -39,7 +39,6 @@ const boot = async (page, state = STATE()) => {
 const stored     = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('madinah_v1') || '{}'));
 const goTab      = (page, name) => page.locator('nav button').filter({ hasText: new RegExp(`^${name}$`) }).first().click();
 const habitBlock = (page) => page.getByTestId('habit-block');
-const checklist  = (page) => page.getByTestId('checklist-habit');
 
 /* Open the habit editor from the Habits view. */
 const openEditor = async (page, name) => {
@@ -135,31 +134,6 @@ test.describe('giving a habit a slot', () => {
   });
 });
 
-test.describe('from today\'s checklist', () => {
-  test('a habit can be put on the day without leaving the list', async ({ page }) => {
-    await boot(page);
-    await page.getByRole('button', { name: 'Add Fajr in jama to the calendar' }).click();
-    await page.getByLabel('Time for Fajr in jama').fill('05:45');
-    await page.getByLabel('Length for Fajr in jama').selectOption('20');
-    await page.getByTestId('habit-slot-picker').getByRole('button', { name: 'ADD', exact: true }).click();
-
-    await expect(checklist(page).first()).toContainText('05:45–06:05');
-    await expect(habitBlock(page).first()).toContainText('Fajr in jama');
-  });
-
-  test('an existing slot can be moved or removed from there too', async ({ page }) => {
-    await boot(page, STATE({ blocks: [{ id: 'b-h-fajr', habitId: 'h-fajr', start: 360, end: 390 }] }));
-    await page.getByRole('button', { name: 'Reschedule Fajr in jama' }).click();
-    await page.getByLabel('Time for Fajr in jama').fill('07:15');
-    await page.getByTestId('habit-slot-picker').getByRole('button', { name: 'MOVE', exact: true }).click();
-    await expect(checklist(page).first()).toContainText('07:15');
-
-    await page.getByRole('button', { name: 'Reschedule Fajr in jama' }).click();
-    await page.getByTestId('habit-slot-picker').getByRole('button', { name: 'OFF', exact: true }).click();
-    await expect(habitBlock(page)).toHaveCount(0);
-  });
-});
-
 test.describe('the block is the habit', () => {
   test('it can be ticked off from the timeline', async ({ page }) => {
     // The reason to put a habit on the calendar is to act on it there.
@@ -168,8 +142,7 @@ test.describe('the block is the habit', () => {
 
     await expect.poll(async () => (await stored(page)).logs?.['2026-07-29']?.['h-fajr'], { timeout: 10_000 })
       .toBeTruthy();
-    // And the checklist agrees — one log, two views of it.
-    await expect(page.getByRole('button', { name: 'Untick Fajr in jama' })).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'Untick Fajr in jama' }).first()).toBeVisible();
   });
 
   test('un-ticking is recorded, not merely absent', async ({ page }) => {

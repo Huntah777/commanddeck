@@ -5646,7 +5646,7 @@ function TodayView({ state, setState, pomo, setView }) {
     <div className="grid grid-cols-12 gap-4 lg:gap-6 pt-6 fadeUp">
       {cafe && pomo && <CafeTodayTop state={state} setState={setState} pomo={pomo} setView={setView}/>}
       {/* Calendar — day, week or month */}
-      <section className={wide ? 'col-span-12' : 'col-span-12 lg:col-span-6'}>
+      <section className={wide ? 'col-span-12' : 'col-span-12 lg:col-span-8'}>
         <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
           <SectionHeading title="Schedule" className=""/>
           <div className="flex items-center gap-2 flex-wrap">
@@ -5665,6 +5665,17 @@ function TodayView({ state, setState, pomo, setView }) {
             <ScopeSwitch scope={scope} setScope={setScope}/>
           </div>
         </div>
+        {holidayOn(state, dKey) && (
+          <div data-testid="holiday-banner" className="card-soft p-3 mb-3 flex items-center gap-2 text-sm text-bone-300">
+            <I.moon className="w-4 h-4 text-strategy shrink-0"/>
+            <span className="flex-1">On holiday — streaks are paused. Tick anything you do; nothing missed counts against you.</span>
+            {openHoliday(state) && dKey === todayKey() && (
+              <button onClick={() => setState(endHoliday)}
+                className="btn shrink-0 px-2.5 py-1 rounded-lg text-xs font-mono border border-ink-700 hover:bg-ink-800">END</button>
+            )}
+          </div>
+        )}
+        {distressOn(state, dKey) && <DistressBanner state={state} setState={setState} dKey={dKey} resting={restingToday.length}/>}
         {/* The week is always in reach on the one-day scopes — on week
             and month the grid itself already is the date picker. */}
         {!wide && <WeekStrip state={state} sel={sel} setDate={setDate}/>}
@@ -5678,7 +5689,7 @@ function TodayView({ state, setState, pomo, setView }) {
       </section>
 
       {/* Tasks */}
-      <section className={wide ? 'col-span-12 md:col-span-6' : 'col-span-12 lg:col-span-3'}>
+      <section className={wide ? 'col-span-12' : 'col-span-12 lg:col-span-4'}>
         <SectionHeading title="Tasks"/>
         <QuickAddTask state={state} setState={setState} defaultDate={dKey}/>
         {overdue.length > 0 && (
@@ -5693,28 +5704,6 @@ function TodayView({ state, setState, pomo, setView }) {
           : tasksToday.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} dayKey={dKey}/>)}
       </section>
 
-      {/* Habits */}
-      <section className={wide ? 'col-span-12 md:col-span-6' : 'col-span-12 lg:col-span-3'}>
-        <SectionHeading title="Habits" sub={`${habitsToday.filter(h=>log[h.id]).length} of ${habitsToday.length} done`}/>
-        {holidayOn(state, dKey) && (
-          <div data-testid="holiday-banner" className="card-soft p-3 mb-3 flex items-center gap-2 text-sm text-bone-300">
-            <I.moon className="w-4 h-4 text-strategy shrink-0"/>
-            <span className="flex-1">On holiday — streaks are paused. Tick anything you do; nothing missed counts against you.</span>
-            {openHoliday(state) && dKey === todayKey() && (
-              <button onClick={() => setState(endHoliday)}
-                className="btn shrink-0 px-2.5 py-1 rounded-lg text-xs font-mono border border-ink-700 hover:bg-ink-800">END</button>
-            )}
-          </div>
-        )}
-        {distressOn(state, dKey) && <DistressBanner state={state} setState={setState} dKey={dKey} resting={restingToday.length}/>}
-        <HabitChecklist habits={habitsToday} log={log} toggle={toggleHabit} state={state} setState={setState}/>
-        {restingToday.length > 0 && (
-          <details data-testid="resting-habits" className="mt-3 opacity-60">
-            <summary className="cursor-pointer text-[10px] font-mono tracking-widest text-bone-400 mb-2">RESTING · {restingToday.length}</summary>
-            <HabitChecklist habits={restingToday} log={log} toggle={toggleHabit} state={state} setState={setState}/>
-          </details>
-        )}
-      </section>
     </div>
   );
 }
@@ -5825,10 +5814,10 @@ function WeekStrip({ state, sel, setDate }) {
 /* ------------------------------------------------------------------
    HABIT CHIPS  ─ the day's habits as one tappable row
    ------------------------------------------------------------------
-   The checklist in the third column is the place to read habits in
-   detail; this is the place to tick one off without going to find it.
-   Deliberately the same write (`toggle`) as the checklist and the
-   timeline block, so a habit ticked here is ticked everywhere.
+   Today's one place to tick a habit; the Habits tab has the detail
+   (streaks, routines). Deliberately the same write (`toggle`) as the
+   Habits tab and the timeline block, so a habit ticked here is ticked
+   everywhere.
 ------------------------------------------------------------------- */
 function HabitChips({ habits, log, toggle, state }) {
   if (!habits.length) return null;
@@ -7478,44 +7467,6 @@ function TaskEditModal({ t, state, setState, onClose }) {
 /* Inline time-and-length picker, for putting a habit on the day without
    leaving the list you are looking at. The full editor in Habits does the
    same thing alongside everything else about the habit. */
-function HabitSlotPicker({ habit, slot, onClose, onSave }) {
-  const [at,  setAt]  = useState(slot ? toHM(slot.start) : '07:00');
-  const [len, setLen] = useState(slot ? Math.max(5, slot.end - slot.start) : 30);
-  const [alerts, setAlerts] = useState(slot?.alerts === true);
-
-  return (
-    <div data-testid="habit-slot-picker" className="mt-1 mb-1.5 mx-1.5 p-2 rounded-lg border border-ink-700 bg-ink-800/50 fadeUp">
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <input type="time" value={at} aria-label={`Time for ${habit.name}`}
-          onChange={e=>setAt(e.target.value)}
-          className="bg-ink-800 border border-ink-700 rounded px-2 py-1 text-xs text-bone-100 font-mono min-w-0"/>
-        <select value={len} aria-label={`Length for ${habit.name}`} onChange={e=>setLen(Number(e.target.value))}
-          className="bg-ink-800 border border-ink-700 rounded px-1.5 py-1 text-xs text-bone-100">
-          {HABIT_SLOT_MINS.map(m => <option key={m} value={m}>{m}m</option>)}
-          {!HABIT_SLOT_MINS.includes(len) && <option value={len}>{len}m</option>}
-        </select>
-        <button onClick={()=>onSave({ start: fromHM(at), end: (fromHM(at) + len) % 1440, alerts })}
-          className="btn px-2 py-1 rounded text-[10px] font-mono tracking-wider bg-strategy text-ink-950 font-semibold">
-          {slot ? 'MOVE' : 'ADD'}
-        </button>
-        <BlockAlertToggle compact on={alerts} onChange={setAlerts}/>
-        {slot && (
-          <button onClick={()=>onSave(null)}
-            className="btn px-2 py-1 rounded text-[10px] font-mono tracking-wider border border-ink-700 text-bone-400 hover:text-combat">
-            OFF
-          </button>
-        )}
-        <button onClick={onClose} aria-label="Close" className="btn text-bone-400 hover:text-bone-100 ml-auto shrink-0">
-          <I.x className="w-3 h-3"/>
-        </button>
-      </div>
-      <div className="text-[9px] text-bone-400/70 mt-1.5 leading-snug">
-        Runs on every day this habit is scheduled. Alert: 15 and 5 minutes before, and 5 before the end.
-      </div>
-    </div>
-  );
-}
-
 /* A habit's routine for the selected day, under the habit: one line that
    says which routine is due now and how far through it you are, which
    opens into its steps. When a habit has more than one routine that day
@@ -7650,78 +7601,6 @@ function RoutineEditor({ drafts, setDrafts, habitDays }) {
           Different routine on different days or times? Add one for each. The habit shows the one due now.
         </div>
       )}
-    </div>
-  );
-}
-
-function HabitChecklist({ habits, log, toggle, state, setState }) {
-  /* Which habit's time picker is open. One at a time — this sits in a
-     narrow column and two open at once would push the list around. */
-  const [scheduling, setScheduling] = useState(null);
-  if (!habits.length) return <EmptyHint text="No habits scheduled for this day."/>;
-  const grouped = resolvePillars(state).map(p => ({ pillar: p, items: habits.filter(h => h.pillar === p.id) })).filter(g => g.items.length);
-
-  /* Same streak the Habits tab shows — one definition, so a habit
-     can't be on a run of four in one place and a run of three in
-     another. */
-  const sel = parseKey(state.ui.selectedDate);
-  const dKey = state.ui.selectedDate;
-
-  return (
-    <div className="card-soft p-3 space-y-3">
-      {grouped.map(g => (
-        <div key={g.pillar.id}>
-          <div className="text-[10px] font-mono tracking-widest mb-1 px-1.5" style={{ color: g.pillar.color }}>{g.pillar.name.toUpperCase()}</div>
-          <div className="space-y-0.5">
-            {g.items.map(h => {
-              const on = !!log[h.id];
-              const run = habitStreakRun(state, h, sel), s = run.streak;
-              const slot = slotForHabit(state, h.id);
-              return (
-                <div key={h.id} data-testid="checklist-habit">
-                  <div className="w-full flex items-center gap-2 px-1.5 py-1 rounded hover:bg-ink-800/60 transition-colors">
-                    <button onClick={()=>toggle(h.id)} aria-label={`${on ? 'Untick' : 'Tick'} ${h.name}`}
-                      className="btn flex-1 min-w-0 flex items-center gap-2 text-left">
-                      <div className={`tick ${on?'on':''}`} style={on ? { background: g.pillar.color, borderColor: g.pillar.color } : {}}>
-                        {on && <I.check className="w-3 h-3" style={{color:'#0a0a0b'}}/>}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm text-bone-100 leading-tight truncate">{h.name}</div>
-                        {slot && (
-                          <div className="font-mono text-[9px] text-bone-400 mt-0.5">{toHM(slot.start)}–{toHM(slot.end)}</div>
-                        )}
-                        {!slot && h.salahAnchor && (
-                          <div className="font-mono text-[9px] text-deen mt-0.5">⚓ {h.salahAnchor.startPrayer}</div>
-                        )}
-                      </div>
-                    </button>
-                    {s > 0 && <div className="font-mono text-[10px] text-bone-400 flex items-center gap-1.5 shrink-0">
-                      <span className="flex items-center gap-0.5"><I.flame className="w-3 h-3"/>{s}</span>
-                      <GraceBadge run={run}/>
-                    </div>}
-                    {/* Putting today's habits on the day, from where you
-                        actually look at them. */}
-                    {setState && (
-                      <button onClick={()=>setScheduling(id => id === h.id ? null : h.id)}
-                        aria-label={slot ? `Reschedule ${h.name}` : `Add ${h.name} to the calendar`}
-                        title={slot ? 'Change the time' : 'Put it on the calendar'}
-                        className={`btn shrink-0 w-6 h-6 rounded flex items-center justify-center ${slot ? '' : 'opacity-45 hover:opacity-100'}`}
-                        style={slot ? { color: g.pillar.color } : { color: '#9a9788' }}>
-                        <I.clock className="w-3.5 h-3.5"/>
-                      </button>
-                    )}
-                  </div>
-                  {setState && <div className="pl-7"><RoutineFor h={h} state={state} setState={setState} dKey={dKey} color={g.pillar.color}/></div>}
-                  {scheduling === h.id && setState && (
-                    <HabitSlotPicker habit={h} slot={slot} onClose={()=>setScheduling(null)}
-                      onSave={(next)=>{ setState(st => saveHabitWithSlot(st, h, next)); setScheduling(null); }}/>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }

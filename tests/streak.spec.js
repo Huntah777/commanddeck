@@ -39,6 +39,8 @@ const boot = async (page, state) => {
   await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0, { timeout: 10_000 });
 };
 
+const openHabits = (page) => page.locator('nav button').filter({ hasText: /^Habits$/ }).first().click();
+
 const streakValue = async (page) => {
   const text = await page.getByText('DAY STREAK').locator('..').locator('.font-display').innerText();
   return Number(text.trim());
@@ -124,7 +126,8 @@ test.describe('tiered grace — longer streaks earn more forgiveness days', () =
 
 test.describe('grace is visible, and applies to each habit too', () => {
   const headerGrace = (page) => page.getByText('DAY STREAK').locator('..').getByTestId('streak-grace');
-  const checklistRow = (page, name) => page.getByTestId('checklist-habit').filter({ hasText: name });
+  /* The habit's own row, on the Habits tab. */
+  const checklistRow = (page, name) => page.getByTestId('habit-row').filter({ hasText: name }).first();
 
   test('the header shows graces used out of the allowance', async ({ page }) => {
     // s=1, miss(grace1), s=2, s=3 → 3 days earns 2, 1 spent
@@ -141,6 +144,7 @@ test.describe('grace is visible, and applies to each habit too', () => {
   test("a habit's own missed session is forgiven, not a reset", async ({ page }) => {
     // Habit 3 is only done on 4-of-4 days: done, missed, done, done(today) → 3
     await boot(page, seedFor('2026-07-30', [4, 4, 2, 4]));
+    await openHabits(page);
     const row = checklistRow(page, 'Habit 3');
     await expect(row).toContainText('3');
     await expect(row.getByTestId('streak-grace')).toHaveText('1/2');
@@ -148,20 +152,23 @@ test.describe('grace is visible, and applies to each habit too', () => {
 
   test('a habit with no forgiven sessions shows no grace badge', async ({ page }) => {
     await boot(page, seedFor('2026-07-30', [4, 4, 2, 4]));
+    await openHabits(page);
     await expect(checklistRow(page, 'Habit 0').getByTestId('streak-grace')).toHaveCount(0);
   });
 
   test('two missed sessions in a row at a short run still break a habit', async ({ page }) => {
     // Habit 3: done, missed, missed, done(today) → 1
     await boot(page, seedFor('2026-07-30', [4, 2, 2, 4]));
+    await openHabits(page);
     const row = checklistRow(page, 'Habit 3');
     await expect(row.getByTestId('streak-grace')).toHaveCount(0);
-    await expect(row.locator('.font-mono').first()).toHaveText('1');
+    await expect(row.getByTestId('habit-streak')).toHaveText('1');
   });
 });
 
 test.describe('holiday mode pauses every streak', () => {
-  const checklistRow = (page, name) => page.getByTestId('checklist-habit').filter({ hasText: name });
+  /* The habit's own row, on the Habits tab. */
+  const checklistRow = (page, name) => page.getByTestId('habit-row').filter({ hasText: name }).first();
 
   test('missed days inside a holiday neither break the day streak nor spend grace', async ({ page }) => {
     // s=1, three missed holiday days (skipped), today✓ → 2, 0 graces used.
@@ -174,8 +181,9 @@ test.describe('holiday mode pauses every streak', () => {
   test("a habit's missed sessions on holiday are paused too", async ({ page }) => {
     // Habit 3: done, missed, missed (holiday), done today → 2, no grace spent
     await boot(page, seedFor('2026-07-30', [4, 2, 2, 4], DAILY, [{ start: '2026-07-28', end: '2026-07-29' }]));
+    await openHabits(page);
     const row = checklistRow(page, 'Habit 3');
-    await expect(row.locator('.font-mono').first()).toHaveText('2');
+    await expect(row.getByTestId('habit-streak')).toHaveText('2');
     await expect(row.getByTestId('streak-grace')).toHaveCount(0);
   });
 

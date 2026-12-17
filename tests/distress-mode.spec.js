@@ -77,9 +77,7 @@ test.describe('in-distress mode', () => {
   test('Today asks only for the essentials; the rest are resting, out of the way', async ({ page }) => {
     await boot(page, ON());
     await expect(page.getByTestId('distress-banner')).toContainText('3 habits are resting');
-    const asked = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Habits', exact: true }) }).getByTestId('checklist-habit');
-    await expect(asked.filter({ visible: true })).toHaveCount(7);                                  // Kettlebells isn't on a Wednesday
-    await expect(page.getByTestId('resting-habits')).toContainText('RESTING · 3');
+    await expect(page.getByTestId('habit-chip')).toHaveCount(7);                                  // Kettlebells isn't on a Wednesday
     await expect(page.getByTestId('distress-on')).toContainText('ESSENTIALS ONLY');
   });
 

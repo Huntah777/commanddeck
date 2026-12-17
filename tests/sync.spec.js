@@ -58,11 +58,9 @@ async function boot(page) {
   await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0, { timeout: 10_000 });
 }
 
-/* Specifically the checklist's row, not the agenda's habit chip — both
-   toggle the same habit, but only the row carries the .tick element
-   this reads its state from. */
-const habitRow  = (page) => page.getByTestId('checklist-habit').filter({ hasText: 'Read Quran' }).getByRole('button').first();
-const isTicked  = (page) => habitRow(page).locator('.tick.on').count().then(n => n > 0);
+/* Today's habit chip — ticking it is the same write as anywhere else. */
+const habitRow  = (page) => page.getByTestId('habit-chip').filter({ hasText: 'Read Quran' }).first();
+const isTicked  = (page) => habitRow(page).getAttribute('aria-pressed').then(v => v === 'true');
 
 test.describe('multi-device sync', () => {
   test('un-ticking a habit sticks instead of bouncing back', async ({ page }) => {

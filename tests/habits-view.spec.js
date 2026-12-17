@@ -83,8 +83,7 @@ test.describe('ticking a habit from the Habits tab', () => {
 
     /* The clock is pinned to the seeded day, so Today opens on it. */
     await goTab(page, 'Today');
-    const checklistFajr = page.getByTestId('checklist-habit').filter({ hasText: 'Fajr' }).first();
-    await expect(checklistFajr.locator('.tick.on')).toHaveCount(1);
+    await expect(page.getByTestId('habit-chip').filter({ hasText: 'Fajr' }).first()).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('done sinks to the bottom, so what is left is under your thumb', async ({ page }) => {

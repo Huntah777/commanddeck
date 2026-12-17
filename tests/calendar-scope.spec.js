@@ -282,7 +282,7 @@ test.describe('landing on now, without scrolling to find it', () => {
        change re-renders the timeline too — neither should drag the view
        back to "now" out from under someone who scrolled away on
        purpose. Only a change of DAY does that. */
-    await boot(page);
+    await boot(page, STATE({ blocks: [{ id: 'b-h-fajr', habitId: 'h-fajr', start: 6*60, end: 6*60+30 }] }));
     await scope(page, 'day');
     const scroller = page.getByTestId('timeline-scroll');
     await scroller.evaluate(el => { el.scrollTop = 5; });
@@ -682,13 +682,6 @@ test.describe('the habit chips', () => {
     await expect(chip(page, 'Fajr in jama')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('a chip and the checklist are two views of one log', async ({ page }) => {
-    await boot(page);
-    await chip(page, 'Gym').click();
-    await expect(page.getByTestId('checklist-habit').filter({ hasText: 'Gym' })
-      .getByRole('button', { name: 'Untick Gym' })).toBeVisible();
-  });
-
   test('ticking a chip marks the corresponding agenda block as done', async ({ page }) => {
     /* A habit that has a time slot appears both as a chip above the
        timeline AND as a block row in the timeline itself. Ticking the
@@ -700,18 +693,6 @@ test.describe('the habit chips', () => {
 
     await chip(page, 'Fajr in jama').click();
     await expect(chip(page, 'Fajr in jama')).toHaveAttribute('aria-pressed', 'true');
-    await expect(agendaBlock).toHaveAttribute('data-done', '1');
-  });
-
-  test('ticking a checklist habit marks the corresponding agenda block as done', async ({ page }) => {
-    /* The same log entry drives both the checklist tick and the agenda
-       block's done state — ticking via the checklist must propagate. */
-    await boot(page, STATE({ blocks: [{ id: 'b-h-fajr', habitId: 'h-fajr', start: 6*60, end: 6*60+30 }] }));
-    const agendaBlock = page.getByTestId('agenda-row').filter({ hasText: 'Fajr in jama' }).first();
-    await expect(agendaBlock).not.toHaveAttribute('data-done', '1');
-
-    await page.getByTestId('checklist-habit').filter({ hasText: 'Fajr in jama' })
-      .getByRole('button', { name: 'Tick Fajr in jama' }).click();
     await expect(agendaBlock).toHaveAttribute('data-done', '1');
   });
 

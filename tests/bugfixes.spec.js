@@ -8,7 +8,8 @@ test.describe('Bug fixes', () => {
     await page.goto('/');
     await page.waitForFunction(() => document.querySelector('#root')?.children.length > 0, { timeout: 10_000 });
 
-    await expect(page.locator('text=No habits scheduled for this day.')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Schedule' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('habit-chip')).toHaveCount(0);
     await expect(page.locator('text=Fajr in jama')).toHaveCount(0);
     await expect(page.locator('text=Tennis with wife')).toHaveCount(0);
   });
