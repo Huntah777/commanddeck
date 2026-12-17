@@ -62,7 +62,7 @@ test('every tab renders under the policy, with no violations', async ({ page }) 
     await expect(page.locator('main')).not.toBeEmpty();
     if (tab === 'Tasks') {   // the Matrix is inside the Tasks tab
       await page.getByTestId('task-mode-matrix').click();
-      await expect(page.getByText('The matrix')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Matrix' })).toBeVisible();
     }
   }
   /* The parts that reach outside: Ambience's scenes, Beats' audio graph

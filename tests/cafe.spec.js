@@ -74,7 +74,7 @@ test.describe('Study Café', () => {
     const card = page.locator('.card').first();
     const bg = await card.evaluate(el => getComputedStyle(el).backgroundImage);
     expect(bg).toMatch(/rgb\(25[0-5], 2[3-5]\d, 2[2-4]\d\)/);   // cream
-    const ink = await page.getByTestId('cafe-today').locator('.cafe-stat span').first().evaluate(el => getComputedStyle(el).color);
+    const ink = await page.getByTestId('cafe-timer').locator('.font-display').first().evaluate(el => getComputedStyle(el).color);
     expect(lum(ink)).toBeLessThan(90);
     const hero = await page.getByTestId('cafe-hero').locator('h1').evaluate(el => getComputedStyle(el).color);
     expect(lum(hero)).toBeGreaterThan(200);

@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json" />
 <meta name="theme-color" content="#0a0a0b" />
 <meta name="format-detection" content="telephone=no" />
-<script src="/boot.js?v=7efe7bb7df"></script>
+<script src="/boot.js?v=26b85efba0"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -696,22 +696,14 @@
   .cafe-cup .steam.s3 { animation-delay: 1.4s; }
   @keyframes cafeSteam { 0% { opacity: 0; transform: translateY(2px); } 40% { opacity: .9; } 100% { opacity: 0; transform: translateY(-3px); } }
 
-  /* Today's top row: stats · Up next · timer. Container queries rather than
+  /* Today's top row: Up next · timer. Container queries rather than
      breakpoints, so it reflows to the width it actually has. Grid items may
      shrink — one long no-wrap line on the board would otherwise push the
      row past a phone's edge. */
   .cafe-wrap { container-type: inline-size; }
   .cafe-top > *, .cafe-stats > *, .cafe-stats-row > * { min-width: 0; }
-  .cafe-top { display: grid; gap: 14px; grid-template-columns: minmax(150px,190px) minmax(0,1fr) minmax(250px,290px); }
-  .cafe-stats { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); align-content: start; }
-  @container (max-width: 900px) {
-    .cafe-top { grid-template-columns: minmax(0,1fr) minmax(240px,280px); }
-    .cafe-top .cafe-stats { grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(110px,1fr)); }
-  }
-  @container (max-width: 600px) {
-    .cafe-top { grid-template-columns: minmax(0,1fr); }
-    .cafe-top .cafe-stats { grid-column: auto; grid-template-columns: repeat(2, minmax(0,1fr)); }
-  }
+  .cafe-top { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) minmax(250px,290px); }
+  @container (max-width: 600px) { .cafe-top { grid-template-columns: minmax(0,1fr); } }
   .cafe-stats-row { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0,1fr)); }
   @container (max-width: 600px) { .cafe-stats-row { grid-template-columns: repeat(2, minmax(0,1fr)); } }
   .cafe-stat { padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: break-word; }
@@ -765,7 +757,7 @@
   }
 </style>
 <!-- Tailwind, compiled at build time (tailwind.config.cjs); after the page's own styles, where the old in-browser build put it. -->
-<link rel="stylesheet" href="/app.css?v=7efe7bb7df" />
+<link rel="stylesheet" href="/app.css?v=26b85efba0" />
 </head>
 
 <body class="bg-tess min-h-screen">
@@ -776,7 +768,7 @@
 <script src="/vendor/react.min.js"></script>
 <script src="/vendor/react-dom.min.js"></script>
 
-<script src="/app.js?v=7efe7bb7df"></script>
+<script src="/app.js?v=26b85efba0"></script>
 
 </body>
 </html>

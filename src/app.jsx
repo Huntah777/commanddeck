@@ -1721,6 +1721,58 @@ function untickHabit(s, dKey, id) {
   };
 }
 
+/* ── ROUTINES ──────────────────────────────────────────────────────────
+   A habit can carry the steps it is made of — a skincare routine, a
+   workout — and those can change with the day and the time of day:
+     habit.routine = [{ id, label, part, days: [dow], steps: [{ id, text }] }]
+   `part` is any | morning | afternoon | evening; `days` empty means every
+   day the habit runs. A step's tick lives in the day's log under
+   stepLogId, beside the habit's own — the same write and the same sync
+   merge, so a step ticked on the phone is ticked on the laptop. Ticking
+   the last of the day's steps ticks the habit. */
+const ROUTINE_PARTS = [
+  { id: 'any',       label: 'Any time' },
+  { id: 'morning',   label: 'Morning' },
+  { id: 'afternoon', label: 'Afternoon' },
+  { id: 'evening',   label: 'Evening' },
+];
+const ROUTINE_PART_ORDER = { morning: 0, any: 1, afternoon: 2, evening: 3 };
+const routinePartLabel = (id) => ROUTINE_PARTS.find(x => x.id === id)?.label || 'Any time';
+/* Morning 04:00–12:00, afternoon to 17:00, evening until 04:00. */
+const routinePartAt = (min) => min >= 240 && min < 720 ? 'morning' : min >= 720 && min < 1020 ? 'afternoon' : 'evening';
+const stepLogId = (habitId, stepId) => `step:${habitId}:${stepId}`;
+const routineName = (v) => v.label?.trim() || routinePartLabel(v.part);
+const routineVariants = (h) => (Array.isArray(h?.routine) ? h.routine : [])
+  .filter(v => v && Array.isArray(v.steps) && v.steps.length);
+/* The routines a habit has on a weekday, in the order the day runs. */
+const routinesOn = (h, dow) => routineVariants(h)
+  .filter(v => !Array.isArray(v.days) || !v.days.length || v.days.includes(dow))
+  .sort((a, b) => (ROUTINE_PART_ORDER[a.part] ?? 1) - (ROUTINE_PART_ORDER[b.part] ?? 1));
+/* Which of them is the one to do now: the one for this part of the day,
+   else an any-time one, else the next still to come, else the last. Any
+   other day than today, the first. */
+function currentRoutine(list, dKey, now = new Date()) {
+  if (!list.length) return null;
+  if (dKey !== fmtKey(now)) return list[0];
+  const part = routinePartAt(now.getHours() * 60 + now.getMinutes());
+  const at = ROUTINE_PART_ORDER[part];
+  return list.find(v => v.part === part)
+      || list.find(v => !v.part || v.part === 'any')
+      || list.find(v => (ROUTINE_PART_ORDER[v.part] ?? 1) > at)
+      || list[list.length - 1];
+}
+const routineDone = (log, h, v) => v.steps.filter(st => log?.[stepLogId(h.id, st.id)]).length;
+function toggleRoutineStep(s, dKey, h, stepId) {
+  const id = stepLogId(h.id, stepId);
+  if ((s.logs?.[dKey] || {})[id]) return untickHabit(s, dKey, id);
+  let next = tickHabit(s, dKey, id);
+  const habit = (next.habits || []).find(x => x.id === h.id) || h;
+  const all = routinesOn(habit, parseKey(dKey).getDay()).flatMap(v => v.steps);
+  const log = next.logs?.[dKey] || {};
+  if (all.length && all.every(st => log[stepLogId(h.id, st.id)])) next = tickHabit(next, dKey, h.id);
+  return next;
+}
+
 /* Bring Fard Prayers on `dKey` into line with the five prayers: ticked if
    and only if all of them are. Returns `s` itself when nothing needed
    changing, so a no-op costs no re-render. */
@@ -4874,7 +4926,7 @@ function App() {
       <main className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pb-24">
         {hero && (
           <CafeHero eyebrow={<GreetingEyebrow state={state} setState={setState}/>}
-            title={hero.title} subtitle={hero.sub} actions={<AmbienceButton/>}/>
+            title={hero.title} actions={<AmbienceButton/>}/>
         )}
         {state.ui.view === 'today'  && <TodayView state={state} setState={setState} pomo={pomo} setView={setView} />}
         {state.ui.view === 'habits' && <HabitsView state={state} setState={setState} />}
@@ -5451,200 +5503,6 @@ function Header({ state, setState, setView, setDate, syncStatus, onConfigureSync
    seven columns squeezed into half a screen is not a week you can read.
 ------------------------------------------------------------------- */
 
-/* ─── DAILY WISDOM ─────────────────────────────────────────────────────────
-   Three rotating cards: a Rabbana dua, a hadith, and a motivational quote.
-   Period = 2-hour slot; 40 items per category → no repeat for 80 hours.    */
-const WISDOM_RABBANA = [
-  { ar:'رَبَّنَا تَقَبَّلْ مِنَّا إِنَّكَ أَنتَ السَّمِيعُ الْعَلِيمُ', en:'Our Lord, accept [this] from us. Indeed You are the Hearing, the Knowing.', ref:'Quran 2:127' },
-  { ar:'رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً وَقِنَا عَذَابَ النَّارِ', en:'Our Lord, give us good in this world and good in the Hereafter, and protect us from the torment of the Fire.', ref:'Quran 2:201' },
-  { ar:'رَبَّنَا أَفْرِغْ عَلَيْنَا صَبْرًا وَثَبِّتْ أَقْدَامَنَا وَانصُرْنَا عَلَى الْقَوْمِ الْكَافِرِينَ', en:'Our Lord, pour upon us patience, plant firmly our feet, and give us victory over the disbelieving people.', ref:'Quran 2:250' },
-  { ar:'رَبَّنَا لَا تُؤَاخِذْنَا إِن نَّسِينَا أَوْ أَخْطَأْنَا', en:'Our Lord, do not take us to account if we forget or err.', ref:'Quran 2:286' },
-  { ar:'رَبَّنَا وَلَا تَحْمِلْ عَلَيْنَا إِصْرًا كَمَا حَمَلْتَهُ عَلَى الَّذِينَ مِن قَبْلِنَا', en:'Our Lord, do not lay upon us a burden like that which You laid upon those before us.', ref:'Quran 2:286' },
-  { ar:'رَبَّنَا وَلَا تُحَمِّلْنَا مَا لَا طَاقَةَ لَنَا بِهِ', en:'Our Lord, burden us not with that which we have no ability to bear.', ref:'Quran 2:286' },
-  { ar:'رَبَّنَا لَا تُزِغْ قُلُوبَنَا بَعْدَ إِذْ هَدَيْتَنَا وَهَبْ لَنَا مِن لَّدُنكَ رَحْمَةً', en:'Our Lord, do not let our hearts deviate after You have guided us, and grant us mercy from Yourself.', ref:'Quran 3:8' },
-  { ar:'رَبَّنَا إِنَّنَا آمَنَّا فَاغْفِرْ لَنَا ذُنُوبَنَا وَقِنَا عَذَابَ النَّارِ', en:'Our Lord, indeed we have believed, so forgive us our sins and protect us from the punishment of the Fire.', ref:'Quran 3:16' },
-  { ar:'رَبَّنَا آمَنَّا بِمَا أَنزَلْتَ وَاتَّبَعْنَا الرَّسُولَ فَاكْتُبْنَا مَعَ الشَّاهِدِينَ', en:'Our Lord, we have believed in what You revealed and followed the messenger, so register us among the witnesses.', ref:'Quran 3:53' },
-  { ar:'رَبَّنَا اغْفِرْ لَنَا ذُنُوبَنَا وَإِسْرَافَنَا فِي أَمْرِنَا وَثَبِّتْ أَقْدَامَنَا', en:'Our Lord, forgive us our sins and our excesses in our affairs, and plant firmly our feet.', ref:'Quran 3:147' },
-  { ar:'رَبَّنَا مَا خَلَقْتَ هَٰذَا بَاطِلًا سُبْحَانَكَ', en:'Our Lord, You did not create this in vain; exalted are You above that.', ref:'Quran 3:191' },
-  { ar:'رَبَّنَا إِنَّكَ مَن تُدْخِلِ النَّارَ فَقَدْ أَخْزَيْتَهُ', en:'Our Lord, indeed whoever You admit to the Fire — You have disgraced him.', ref:'Quran 3:192' },
-  { ar:'رَبَّنَا فَاغْفِرْ لَنَا ذُنُوبَنَا وَكَفِّرْ عَنَّا سَيِّئَاتِنَا وَتَوَفَّنَا مَعَ الْأَبْرَارِ', en:'Our Lord, forgive us our sins, remove our misdeeds, and cause us to die among the righteous.', ref:'Quran 3:193' },
-  { ar:'رَبَّنَا وَآتِنَا مَا وَعَدتَّنَا عَلَىٰ رُسُلِكَ وَلَا تُخْزِنَا يَوْمَ الْقِيَامَةِ', en:'Our Lord, grant us what You promised through Your messengers and do not disgrace us on the Day of Resurrection.', ref:'Quran 3:194' },
-  { ar:'رَبَّنَا ظَلَمْنَا أَنفُسَنَا وَإِن لَّمْ تَغْفِرْ لَنَا وَتَرْحَمْنَا لَنَكُونَنَّ مِنَ الْخَاسِرِينَ', en:'Our Lord, we have wronged ourselves, and if You do not forgive us and have mercy upon us, we will surely be among the losers.', ref:'Quran 7:23' },
-  { ar:'رَبَّنَا لَا تَجْعَلْنَا مَعَ الْقَوْمِ الظَّالِمِينَ', en:'Our Lord, do not place us with the wrongdoing people.', ref:'Quran 7:47' },
-  { ar:'رَبَّنَا لَا تَجْعَلْنَا فِتْنَةً لِّلْقَوْمِ الظَّالِمِينَ وَنَجِّنَا بِرَحْمَتِكَ', en:'Our Lord, do not make us a trial for the wrongdoing people, and save us by Your mercy.', ref:'Quran 10:85–86' },
-  { ar:'رَبَّنَا إِنِّي أَسْكَنتُ مِن ذُرِّيَّتِي بِوَادٍ غَيْرِ ذِي زَرْعٍ عِندَ بَيْتِكَ الْمُحَرَّمِ', en:'Our Lord, I have settled some of my descendants in an uncultivated valley near Your sacred House.', ref:'Quran 14:37' },
-  { ar:'رَبَّنَا اغْفِرْ لِي وَلِوَالِدَيَّ وَلِلْمُؤْمِنِينَ يَوْمَ يَقُومُ الْحِسَابُ', en:'Our Lord, forgive me and my parents and the believers on the Day the account is established.', ref:'Quran 14:41' },
-  { ar:'رَبَّنَا آتِنَا مِن لَّدُنكَ رَحْمَةً وَهَيِّئْ لَنَا مِنْ أَمْرِنَا رَشَدًا', en:'Our Lord, grant us mercy from Yourself and prepare for us right guidance in our affair.', ref:'Quran 18:10' },
-  { ar:'رَبَّنَا هَبْ لَنَا مِنْ أَزْوَاجِنَا وَذُرِّيَّاتِنَا قُرَّةَ أَعْيُنٍ وَاجْعَلْنَا لِلْمُتَّقِينَ إِمَامًا', en:'Our Lord, grant us from our spouses and offspring comfort to our eyes and make us leaders of the righteous.', ref:'Quran 25:74' },
-  { ar:'رَبَّنَا وَسِعْتَ كُلَّ شَيْءٍ رَّحْمَةً وَعِلْمًا فَاغْفِرْ لِلَّذِينَ تَابُوا', en:'Our Lord, You have encompassed all things in mercy and knowledge, so forgive those who have repented.', ref:'Quran 40:7' },
-  { ar:'رَبَّنَا وَأَدْخِلْهُمْ جَنَّاتِ عَدْنٍ الَّتِي وَعَدتَّهُمْ', en:'Our Lord, admit them to gardens of perpetual residence which You have promised them.', ref:'Quran 40:8' },
-  { ar:'رَبَّنَا أَتْمِمْ لَنَا نُورَنَا وَاغْفِرْ لَنَا إِنَّكَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ', en:'Our Lord, perfect for us our light and forgive us. Indeed, You are over all things competent.', ref:'Quran 66:8' },
-  { ar:'رَبَّنَا عَلَيْكَ تَوَكَّلْنَا وَإِلَيْكَ أَنَبْنَا وَإِلَيْكَ الْمَصِيرُ', en:'Our Lord, upon You we have relied, and to You we have returned, and to You is the final destination.', ref:'Quran 60:4' },
-  { ar:'رَبَّنَا لَا تَجْعَلْنَا فِتْنَةً لِّلَّذِينَ كَفَرُوا وَاغْفِرْ لَنَا', en:'Our Lord, do not make us a trial for those who disbelieve, and forgive us.', ref:'Quran 60:5' },
-  { ar:'رَبَّنَا اغْفِرْ لَنَا وَلِإِخْوَانِنَا الَّذِينَ سَبَقُونَا بِالْإِيمَانِ', en:'Our Lord, forgive us and our brothers who preceded us in faith.', ref:'Quran 59:10' },
-  { ar:'رَبَّنَا وَقِهِمُ السَّيِّئَاتِ وَمَن تَقِ السَّيِّئَاتِ يَوْمَئِذٍ فَقَدْ رَحِمْتَهُ', en:'Our Lord, protect them from the evil consequences of their deeds; and whoever You protect from the evil consequences, You have shown mercy.', ref:'Quran 40:9' },
-  { ar:'رَبَّنَا اصْرِفْ عَنَّا عَذَابَ جَهَنَّمَ إِنَّ عَذَابَهَا كَانَ غَرَامًا', en:'Our Lord, avert from us the punishment of Hell. Indeed, its punishment is a persisting affliction.', ref:'Quran 25:65' },
-  { ar:'رَبَّنَا هَبْ لَنَا مِن لَّدُنكَ رَحْمَةً إِنَّكَ أَنتَ الْوَهَّابُ', en:'Our Lord, grant us mercy from Yourself. Indeed, You are the Bestower.', ref:'Quran 3:8' },
-  { ar:'رَبَّنَا إِنَّكَ تَعْلَمُ مَا نُخْفِي وَمَا نُعْلِنُ وَمَا يَخْفَىٰ عَلَى اللَّهِ مِن شَيْءٍ', en:'Our Lord, indeed You know what we conceal and what we declare, and nothing is hidden from Allah.', ref:'Quran 14:38' },
-  { ar:'رَبَّنَا لَا تُؤَاخِذْنَا بِمَا فَعَلَ السُّفَهَاءُ مِنَّا', en:'Our Lord, do not punish us for what the foolish among us have done.', ref:'Quran 7:155' },
-  { ar:'رَبَّنَا افْتَحْ بَيْنَنَا وَبَيْنَ قَوْمِنَا بِالْحَقِّ وَأَنتَ خَيْرُ الْفَاتِحِينَ', en:'Our Lord, decide between us and our people in truth, and You are the best of those who give decision.', ref:'Quran 7:89' },
-  { ar:'رَبَّنَا أَخْرِجْنَا مِنْ هَٰذِهِ الْقَرْيَةِ الظَّالِمِ أَهْلُهَا وَاجْعَل لَّنَا مِن لَّدُنكَ وَلِيًّا', en:'Our Lord, take us out of this city of oppressive people and appoint for us a protector from Yourself.', ref:'Quran 4:75' },
-  { ar:'رَبَّنَا لَا تَجْعَلْ فِي قُلُوبِنَا غِلًّا لِّلَّذِينَ آمَنُوا', en:'Our Lord, do not put in our hearts any resentment toward those who have believed.', ref:'Quran 59:10' },
-  { ar:'رَبَّنَا إِنِّي وَضَعْتُهَا أُنثَىٰ وَاللَّهُ أَعْلَمُ بِمَا وَضَعَتْ وَلَيْسَ الذَّكَرُ كَالْأُنثَىٰ', en:'Our Lord, I have delivered a female, and I have named her Mary, and I seek Your protection for her and her descendants from the expelled Satan.', ref:'Quran 3:36' },
-  { ar:'رَبَّنَا ظَلَمْنَا أَنفُسَنَا وَإِن لَّمْ تَغْفِرْ لَنَا وَتَرْحَمْنَا', en:'Our Lord, we have wronged ourselves; if You do not forgive us and have mercy on us, we shall certainly be of the losers.', ref:'Quran 7:23' },
-  { ar:'رَبَّنَا وَابْعَثْ فِيهِمْ رَسُولًا مِّنْهُمْ يَتْلُو عَلَيْهِمْ آيَاتِكَ', en:'Our Lord, send among them a messenger from themselves who will recite to them Your verses.', ref:'Quran 2:129' },
-  { ar:'رَبَّنَا إِنَّكَ جَامِعُ النَّاسِ لِيَوْمٍ لَّا رَيْبَ فِيهِ إِنَّ اللَّهَ لَا يُخْلِفُ الْمِيعَادَ', en:'Our Lord, You will gather the people for a Day about which there is no doubt. Indeed, Allah does not break His promise.', ref:'Quran 3:9' },
-  { ar:'رَبَّنَا آمَنَّا فَاغْفِرْ لَنَا وَارْحَمْنَا وَأَنتَ خَيْرُ الرَّاحِمِينَ', en:'Our Lord, we have believed, so forgive us and have mercy upon us, for You are the best of the merciful.', ref:'Quran 23:109' },
-  { ar:'رَبَّنَا أَفْرِغْ عَلَيْنَا صَبْرًا وَتَوَفَّنَا مُسْلِمِينَ', en:'Our Lord, pour upon us patience and let us die as Muslims [in submission to You].', ref:'Quran 7:126' },
-];
-
-const WISDOM_HADITHS = [
-  { text:'Actions are judged by intentions, and every person will get what they intended.', ref:'Bukhari & Muslim' },
-  { text:'The strongest among you is the one who controls himself when angry.', ref:'Bukhari' },
-  { text:'The best of you are those who are best to their families.', ref:'Tirmidhi' },
-  { text:'None of you truly believes until he loves for his brother what he loves for himself.', ref:'Bukhari & Muslim' },
-  { text:'The most beloved of deeds to Allah are those that are most consistent, even if they are small.', ref:'Bukhari & Muslim' },
-  { text:'Make things easy, not difficult; give glad tidings, not cause aversion.', ref:'Bukhari & Muslim' },
-  { text:'Speak a good word or remain silent.', ref:'Bukhari & Muslim' },
-  { text:'Every act of kindness is a charity.', ref:'Bukhari & Muslim' },
-  { text:'Whoever follows a path seeking knowledge, Allah will make easy for him a path to Paradise.', ref:'Muslim' },
-  { text:'Take advantage of five before five: youth before old age, health before illness, wealth before poverty, free time before being busy, and life before death.', ref:'Hakim' },
-  { text:'Tie your camel; then put your trust in Allah.', ref:'Tirmidhi' },
-  { text:'The believer who mixes with people and bears their harm with patience is better than the one who does not mix with people.', ref:'Ibn Majah' },
-  { text:'The dua of a Muslim for his brother in his absence is answered.', ref:'Muslim' },
-  { text:'Truthfulness leads to righteousness and righteousness leads to Paradise.', ref:'Bukhari & Muslim' },
-  { text:'Whoever is humble for the sake of Allah, Allah will raise him.', ref:'Muslim' },
-  { text:'The world is the prison of the believer and the paradise of the disbeliever.', ref:'Muslim' },
-  { text:'Rich is not the one who has much wealth, but rich is the one who is content.', ref:'Bukhari & Muslim' },
-  { text:'Do not belittle any good deed, even meeting your brother with a cheerful face.', ref:'Muslim' },
-  { text:'Whoever believes in Allah and the Last Day should speak good or remain silent.', ref:'Bukhari & Muslim' },
-  { text:'The best prayers after the obligatory ones are night prayers.', ref:'Muslim' },
-  { text:'The best fasting after Ramadan is the month of Allah, Al-Muharram.', ref:'Muslim' },
-  { text:'Paradise lies under the feet of mothers.', ref:'Ibn Majah' },
-  { text:'Help your brother whether he is an oppressor or being oppressed.', ref:'Bukhari' },
-  { text:'Modesty brings nothing but good.', ref:'Bukhari & Muslim' },
-  { text:'The upper hand is better than the lower hand — the upper hand gives and the lower hand takes.', ref:'Bukhari & Muslim' },
-  { text:'A man is on the religion of his close friend, so be careful about who you befriend.', ref:'Abu Dawud & Tirmidhi' },
-  { text:'Verily, I was sent to perfect noble character.', ref:'Ahmad & Malik' },
-  { text:'Seek knowledge, even if you have to go to China.', ref:'Bayhaqi' },
-  { text:'The best of you are those who learn the Quran and teach it.', ref:'Bukhari' },
-  { text:'If Allah wants good for someone, He gives them understanding of the religion.', ref:'Bukhari & Muslim' },
-  { text:'Do not look at the prayer of your neighbour to compare it; look at those whose prayer is better than yours.', ref:'Bukhari (paraphrase)' },
-  { text:'Whoever removes a worldly grief from a believer, Allah will remove from him one of the griefs of the Day of Resurrection.', ref:'Muslim' },
-  { text:'The one who looks after a widow or a poor person is like the one who fights in the way of Allah.', ref:'Bukhari & Muslim' },
-  { text:'Leave what makes you doubt for what does not make you doubt.', ref:'Tirmidhi & Nasai' },
-  { text:'No fatigue, illness, anxiety, sadness, harm, or distress befalls a Muslim — even a thorn that pricks him — but Allah expiates some of his sins for it.', ref:'Bukhari & Muslim' },
-  { text:'The prayer is the pillar of the religion; whoever abandons it has demolished the religion.', ref:'Bayhaqi' },
-  { text:'Make du\'a to Allah while being certain that it will be accepted, and know that Allah does not accept the du\'a of a heart that is negligent and distracted.', ref:'Tirmidhi' },
-  { text:'Verily, with every difficulty comes ease, and with every difficulty comes ease.', ref:'Quran 94:5–6 (context of hadith)' },
-  { text:'Be in this world as though you are a stranger or a traveller passing through.', ref:'Bukhari' },
-  { text:'The best supplication is the supplication of the day of Arafah.', ref:'Tirmidhi' },
-];
-
-const WISDOM_QUOTES = [
-  { text:'Verily, with hardship comes ease.', source:'Allah ﷻ', ref:'Quran 94:5' },
-  { text:'Call upon Me; I will respond to you.', source:'Allah ﷻ', ref:'Quran 40:60' },
-  { text:'Allah does not burden a soul beyond that it can bear.', source:'Allah ﷻ', ref:'Quran 2:286' },
-  { text:'Indeed, Allah is with the patient.', source:'Allah ﷻ', ref:'Quran 2:153' },
-  { text:'Verily, Allah will not change the condition of a people until they change what is in themselves.', source:'Allah ﷻ', ref:'Quran 13:11' },
-  { text:'Do not lose hope, nor be sad.', source:'Allah ﷻ', ref:'Quran 3:139' },
-  { text:'And He found you lost and guided you.', source:'Allah ﷻ', ref:'Quran 93:7' },
-  { text:'You will not reach righteousness until you spend from that which you love.', source:'Allah ﷻ', ref:'Quran 3:92' },
-  { text:'No soul knows what is kept hidden for them of comfort for eyes as reward for what they used to do.', source:'Allah ﷻ', ref:'Quran 32:17' },
-  { text:'Establish prayer; indeed, prayer prevents immorality and wrongdoing.', source:'Allah ﷻ', ref:'Quran 29:45' },
-  { text:'Make your intention sincere — then little work will suffice you.', source:'Imam Al-Shafi\'i', ref:'Classical scholar' },
-  { text:'Knowledge is not what is memorised. Knowledge is what benefits.', source:'Imam Al-Shafi\'i', ref:'Classical scholar' },
-  { text:'Be patient, for patience is a pillar of faith like the head is to the body.', source:'Imam Ali ibn Abi Talib', ref:'Nahj al-Balagha' },
-  { text:'A man\'s value is determined by what he struggles with, not what he achieves without effort.', source:'Imam Ali ibn Abi Talib', ref:'Attributed' },
-  { text:'Two things define you: your patience when you have nothing, and your attitude when you have everything.', source:'Imam Ali ibn Abi Talib', ref:'Attributed' },
-  { text:'Yesterday I was clever, so I wanted to change the world. Today I am wise, so I am changing myself.', source:'Rumi', ref:'Masnavi' },
-  { text:'Don\'t grieve. Everything you lose comes round in another form.', source:'Rumi', ref:'Masnavi' },
-  { text:'Out beyond ideas of wrongdoing and rightdoing, there is a field. I will meet you there.', source:'Rumi', ref:'Masnavi' },
-  { text:'The wound is the place where the light enters you.', source:'Rumi', ref:'Masnavi' },
-  { text:'Seek the wisdom that will untie your knot. Seek the path that demands your whole being.', source:'Rumi', ref:'Masnavi' },
-  { text:'The vision of things to be done may come a long time before the way of doing it becomes clear.', source:'Ibn Khaldun', ref:'Muqaddimah' },
-  { text:'The discipline of desire is the background of character.', source:'John Locke', ref:'Some Thoughts Concerning Education' },
-  { text:'Discipline is the bridge between goals and accomplishment.', source:'Jim Rohn', ref:'Personal development' },
-  { text:'We are what we repeatedly do. Excellence, then, is not an act but a habit.', source:'Aristotle', ref:'Nicomachean Ethics' },
-  { text:'The roots of education are bitter, but the fruit is sweet.', source:'Aristotle', ref:'Classical philosophy' },
-  { text:'First say to yourself what you would be; then do what you have to do.', source:'Epictetus', ref:'Discourses' },
-  { text:'It is not death that a man should fear, but he should fear never beginning to live.', source:'Marcus Aurelius', ref:'Meditations' },
-  { text:'If you are distressed by anything external, the pain is not due to the thing itself but to your estimate of it; and this you have the power to revoke at any moment.', source:'Marcus Aurelius', ref:'Meditations' },
-  { text:'The secret of getting ahead is getting started.', source:'Mark Twain', ref:'Attributed' },
-  { text:'Success is not final, failure is not fatal: it is the courage to continue that counts.', source:'Winston Churchill', ref:'Attributed' },
-  { text:'Do not wait to strike till the iron is hot; but make it hot by striking.', source:'William Butler Yeats', ref:'Attributed' },
-  { text:'An investment in knowledge pays the best interest.', source:'Benjamin Franklin', ref:'Poor Richard\'s Almanack' },
-  { text:'The only way to do great work is to love what you do.', source:'Steve Jobs', ref:'Stanford commencement, 2005' },
-  { text:'In the middle of difficulty lies opportunity.', source:'Albert Einstein', ref:'Attributed' },
-  { text:'He who has health has hope; and he who has hope has everything.', source:'Arabian proverb', ref:'Traditional' },
-  { text:'A journey of a thousand miles begins with a single step.', source:'Lao Tzu', ref:'Tao Te Ching' },
-  { text:'Knowledge is a treasure, but practice is the key to it.', source:'Lao Tzu', ref:'Tao Te Ching' },
-  { text:'The best time to plant a tree was twenty years ago. The second best time is now.', source:'Chinese proverb', ref:'Traditional' },
-  { text:'Hardships often prepare ordinary people for an extraordinary destiny.', source:'C.S. Lewis', ref:'Attributed' },
-  { text:'The future belongs to those who believe in the beauty of their dreams.', source:'Eleanor Roosevelt', ref:'Attributed' },
-];
-
-function WisdomCard({ kind, item }) {
-  const cfg = {
-    rabbana: { label:'RABBANA DU\'A',         color:'#f59e0b' },
-    hadith:  { label:'HADITH',                color:'#10b981' },
-    quote:   { label:'MOTIVATIONAL QUOTE',    color:'#8b5cf6' },
-  }[kind];
-
-  return (
-    <div className="card-soft rounded-2xl p-5 flex flex-col gap-3"
-      style={{ background:`linear-gradient(${cfg.color}0a, ${cfg.color}0a), var(--s12)`, border:`1px solid ${cfg.color}22`, minHeight:200 }}>
-      <div className="text-[9px] font-mono tracking-[0.2em] uppercase" style={{ color:`${cfg.color}aa` }}>
-        {cfg.label}
-      </div>
-
-      {kind === 'rabbana' && (
-        <p className="text-xl leading-relaxed text-bone-100 text-right" dir="rtl"
-          style={{ fontFamily:"'Noto Naskh Arabic','Amiri',serif", lineHeight:2 }}>
-          {item.ar}
-        </p>
-      )}
-
-      <p className="font-display text-[15px] leading-relaxed text-bone-200 flex-1 italic">
-        "{kind === 'rabbana' ? item.en : item.text}"
-      </p>
-
-      <div className="flex items-end justify-between gap-2 pt-2"
-        style={{ borderTop:`1px solid ${cfg.color}18` }}>
-        {(item.source) && (
-          <span className="text-[11px] text-bone-300 leading-snug">— {item.source}</span>
-        )}
-        <span className="text-[10px] font-mono text-bone-500 ml-auto shrink-0">{item.ref}</span>
-      </div>
-    </div>
-  );
-}
-
-function DailyWisdom() {
-  const [period, setPeriod] = React.useState(() => Math.floor(Date.now() / (2 * 3600 * 1000)));
-
-  React.useEffect(() => {
-    const msUntilNext = (2 * 3600 * 1000) - (Date.now() % (2 * 3600 * 1000));
-    const t = setTimeout(() => setPeriod(Math.floor(Date.now() / (2 * 3600 * 1000))), msUntilNext);
-    return () => clearTimeout(t);
-  }, [period]);
-
-  const rabbana = WISDOM_RABBANA[period % WISDOM_RABBANA.length];
-  const hadith  = WISDOM_HADITHS[period % WISDOM_HADITHS.length];
-  const quote   = WISDOM_QUOTES[period % WISDOM_QUOTES.length];
-
-  return (
-    <div className="mt-5">
-      <SectionHeading kicker="04 / Wisdom" title="Daily reflections" sub="You become what you constantly think about."/>
-      <div className="flex flex-col gap-3">
-        <WisdomCard kind="rabbana" item={rabbana}/>
-        <WisdomCard kind="hadith"  item={hadith}/>
-        <WisdomCard kind="quote"   item={quote}/>
-      </div>
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------------
    CAFÉ TODAY  ─ Folio's top row: stat cards · the "Up next" chalkboard
    · the focus timer. Only while the café is on; the calendar, tasks and
@@ -5657,31 +5515,15 @@ const CAFE_PAUSE = <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill=
 function CafeTodayTop({ state, setState, pomo, setView }) {
   const today = todayKey(), now = new Date(), dow = now.getDay();
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  const habits = habitsDueOn(state, today, dow);
-  const log = state.logs[today] || {};
   const due = state.tasks.filter(t => !t.done && t.due && t.due <= today)
     .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
   const focused = (state.pomodoroLogs || []).filter(l => l.date === today).reduce((a, l) => a + (Number(l.mins) || 0), 0);
   /* What is still to come today — a block that has finished is history. */
   const blocks = resolveBlocks(state).filter(b => blockOnDay(b, today, dow) && !offAgenda(state, b, today) && b.end > nowMin && !b.done)
     .sort((a, b) => a.start - b.start).slice(0, 4);
-  const stats = [
-    { n: `${habits.filter(h => log[h.id]).length}/${habits.length}`, label: 'Habits ticked' },
-    { n: due.length, label: due.length === 1 ? 'Task due' : 'Tasks due' },
-    { n: fmtFocus(focused), label: 'Focused today' },
-  ];
   return (
     <div className="cafe-wrap col-span-12">
       <div className="cafe-top" data-testid="cafe-today">
-        <div className="cafe-stats">
-          {stats.map(st => (
-            <div key={st.label} className="card cafe-stat">
-              <span className="font-display text-[22px] font-semibold leading-[1.1] text-bone-100">{st.n}</span>
-              <span className="text-[10.5px] font-bold tracking-[.07em] uppercase text-bone-400">{st.label}</span>
-            </div>
-          ))}
-        </div>
-
         <div className="cafe-board" data-testid="cafe-board">
           <div className="flex items-baseline justify-between gap-2 mb-1.5">
             <div className="font-display text-lg font-semibold">Up next</div>
@@ -5799,12 +5641,6 @@ function TodayView({ state, setState, pomo, setView }) {
   const overdue    = state.tasks.filter(t => !t.done && t.due && t.due < dKey && !bookedToday.has(t.id));
 
   const wide = scope === 'week' || scope === 'month';
-  const heading = {
-    agenda:{ title: 'The day, in order', sub: 'What happens, and how long is free between · tap to edit' },
-    day:   { title: 'The day, blocked',  sub: 'Proportional hour grid · click an hour to drop a block' },
-    week:  { title: 'The week, blocked', sub: 'Seven days side by side · tap a date to open it' },
-    month: { title: 'The month, mapped', sub: 'Blocks, habits and due tasks per day · tap a day to open it' },
-  }[scope];
 
   return (
     <div className="grid grid-cols-12 gap-4 lg:gap-6 pt-6 fadeUp">
@@ -5812,7 +5648,7 @@ function TodayView({ state, setState, pomo, setView }) {
       {/* Calendar — day, week or month */}
       <section className={wide ? 'col-span-12' : 'col-span-12 lg:col-span-6'}>
         <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
-          <SectionHeading kicker="01 / Time" title={heading.title} sub={heading.sub} className=""/>
+          <SectionHeading title="Schedule" className=""/>
           <div className="flex items-center gap-2 flex-wrap">
             {scope === 'week' && (
               <PeriodNav label={weekLabel(sel)}
@@ -5843,7 +5679,7 @@ function TodayView({ state, setState, pomo, setView }) {
 
       {/* Tasks */}
       <section className={wide ? 'col-span-12 md:col-span-6' : 'col-span-12 lg:col-span-3'}>
-        <SectionHeading kicker="02 / Tasks" title="What needs doing" sub="Quick-capture, prioritise, ship"/>
+        <SectionHeading title="Tasks"/>
         <QuickAddTask state={state} setState={setState} defaultDate={dKey}/>
         {overdue.length > 0 && (
           <div className="mb-3">
@@ -5855,12 +5691,11 @@ function TodayView({ state, setState, pomo, setView }) {
         {tasksToday.length === 0
           ? <EmptyHint text="Inbox zero. Add the next move."/>
           : tasksToday.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} dayKey={dKey}/>)}
-        <DailyWisdom/>
       </section>
 
       {/* Habits */}
       <section className={wide ? 'col-span-12 md:col-span-6' : 'col-span-12 lg:col-span-3'}>
-        <SectionHeading kicker="03 / Discipline" title="Habits for today" sub={`${habitsToday.filter(h=>log[h.id]).length} / ${habitsToday.length} complete`}/>
+        <SectionHeading title="Habits" sub={`${habitsToday.filter(h=>log[h.id]).length} of ${habitsToday.length} done`}/>
         {holidayOn(state, dKey) && (
           <div data-testid="holiday-banner" className="card-soft p-3 mb-3 flex items-center gap-2 text-sm text-bone-300">
             <I.moon className="w-4 h-4 text-strategy shrink-0"/>
@@ -5887,8 +5722,7 @@ function TodayView({ state, setState, pomo, setView }) {
 function SectionHeading({ kicker, title, sub, className = 'mb-3' }) {
   return (
     <div className={`section-heading ${className}`}>
-      <div className="text-[10px] font-mono tracking-[0.18em] text-strategy mb-1">{kicker}</div>
-      <h2 className="font-display text-2xl sm:text-3xl text-bone-100 leading-tight">{title}</h2>
+      <h2 className="font-display text-xl sm:text-2xl text-bone-100 leading-tight">{title}</h2>
       {sub && <div className="text-xs text-bone-400 mt-0.5">{sub}</div>}
     </div>
   );
@@ -7682,6 +7516,144 @@ function HabitSlotPicker({ habit, slot, onClose, onSave }) {
   );
 }
 
+/* A habit's routine for the selected day, under the habit: one line that
+   says which routine is due now and how far through it you are, which
+   opens into its steps. When a habit has more than one routine that day
+   (skincare, morning and evening) the others are a tap away. */
+function RoutineFor({ h, state, setState, dKey, color, defaultOpen = false }) {
+  const list = routinesOn(h, parseKey(dKey).getDay());
+  const cur  = currentRoutine(list, dKey);
+  const [open, setOpen]     = useState(defaultOpen);
+  const [pick, setPick]     = useState(null);
+  if (!cur) return null;
+  const v = list.find(x => x.id === pick) || cur;
+  const log = state.logs?.[dKey] || {};
+  const done = routineDone(log, h, v);
+  const isToday = dKey === todayKey();
+  return (
+    <div data-testid="routine" data-habit={h.id} className="mt-1">
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+        data-testid="routine-toggle"
+        className="btn w-full flex items-center gap-1.5 text-left text-xs text-bone-300 py-1 px-1.5 rounded hover:bg-ink-800/60">
+        <I.chev className={`w-3 h-3 shrink-0 transition-transform ${open ? '' : '-rotate-90'}`}/>
+        <span className="truncate" data-testid="routine-name">{routineName(v)}</span>
+        {v.label?.trim() && v.part && v.part !== 'any' && (
+          <span className="text-bone-400 shrink-0">· {routinePartLabel(v.part)}</span>
+        )}
+        <span className="ml-auto font-mono text-[10px] shrink-0" data-testid="routine-progress"
+          style={{ color: done === v.steps.length ? color : undefined }}>{done}/{v.steps.length}</span>
+      </button>
+      {open && (
+        <div className="mt-1 ml-1.5 pl-3 border-l" style={{ borderColor: `${color}55` }}>
+          {list.length > 1 && (
+            <div className="flex gap-1.5 flex-wrap mb-1.5" role="group" aria-label={`${h.name} routines`}>
+              {list.map(x => (
+                <button key={x.id} type="button" onClick={() => setPick(x.id)} aria-pressed={x.id === v.id}
+                  data-testid="routine-pick"
+                  className="btn px-2 py-0.5 rounded-full text-[11px] border"
+                  style={x.id === v.id ? { borderColor: color, color } : { borderColor: 'var(--s3)', color: '#9a9788' }}>
+                  {routineName(x)}{routineDone(log, h, x) === x.steps.length ? ' ✓' : isToday && x.id === cur.id ? ' · now' : ''}
+                </button>
+              ))}
+            </div>
+          )}
+          <ul className="space-y-0.5">
+            {v.steps.map(st => {
+              const on = !!log[stepLogId(h.id, st.id)];
+              return (
+                <li key={st.id}>
+                  <button type="button" data-testid="routine-step" aria-pressed={on}
+                    aria-label={`${on ? 'Untick' : 'Tick'} ${st.text}`}
+                    onClick={() => setState(s => toggleRoutineStep(s, dKey, h, st.id))}
+                    className="btn w-full flex items-start gap-2 text-left py-1 px-1 rounded hover:bg-ink-800/60">
+                    <span className="mt-0.5 w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
+                      style={on ? { background: color, borderColor: color } : { borderColor: 'var(--s4)' }}>
+                      {on && <I.check className="w-2.5 h-2.5" style={{ color: '#0a0a0b' }}/>}
+                    </span>
+                    <span className={`text-[13px] leading-snug ${on ? 'line-through text-bone-400' : 'text-bone-100'}`}>{st.text}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* Editing a habit's routines: a card per routine — what it's called,
+   when it's for (part of the day and which days), and its steps, one per
+   line, so a list copied out of your notes pastes straight in. */
+const newRoutineId = () => `r-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+const routineToDraft = (v) => ({ id: v.id, label: v.label || '', part: v.part || 'any', days: v.days || [],
+  text: (v.steps || []).map(st => st.text).join('\n'), steps: v.steps || [] });
+function routineFromDraft(d) {
+  /* A step keeps its id while its text is unchanged, so editing one step
+     doesn't untick the others you've done today. */
+  const pool = [...d.steps];
+  const steps = d.text.split('\n').map(x => x.replace(/^\s*(?:[-*•]|\d+[.)]|\[[ xX]?\])\s*/, '').trim()).filter(Boolean)
+    .map((text, i) => {
+      const k = pool.findIndex(st => st.text === text);
+      const id = k >= 0 ? pool.splice(k, 1)[0].id : `s-${Date.now().toString(36)}${i}${Math.random().toString(36).slice(2, 5)}`;
+      return { id, text };
+    });
+  return { id: d.id, label: d.label.trim(), part: d.part, days: d.days, steps };
+}
+
+function RoutineEditor({ drafts, setDrafts, habitDays }) {
+  const set = (id, patch) => setDrafts(ds => ds.map(d => d.id === id ? { ...d, ...patch } : d));
+  const add = () => setDrafts(ds => [...ds, { id: newRoutineId(), label: '', part: 'any', days: [], text: '', steps: [] }]);
+  return (
+    <div className="space-y-2.5" data-testid="routine-editor">
+      {drafts.map((d, i) => (
+        <div key={d.id} className="p-2.5 rounded-lg border border-ink-700 bg-ink-900/40" data-testid="routine-draft">
+          <div className="flex gap-2 items-center">
+            <input value={d.label} onChange={e => set(d.id, { label: e.target.value })}
+              aria-label={`Routine ${i + 1} name`} placeholder="Name, e.g. Push day or Retinol night"
+              className="flex-1 min-w-0 bg-ink-800 border border-ink-700 rounded-lg px-2.5 py-1.5 text-sm text-bone-100"/>
+            <select value={d.part} onChange={e => set(d.id, { part: e.target.value })} aria-label={`Routine ${i + 1} time of day`}
+              className="bg-ink-800 border border-ink-700 rounded-lg px-2 py-1.5 text-sm text-bone-100">
+              {ROUTINE_PARTS.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
+            </select>
+            <button type="button" onClick={() => setDrafts(ds => ds.filter(x => x.id !== d.id))}
+              aria-label={`Remove routine ${i + 1}`} className="btn text-bone-400 hover:text-combat shrink-0">
+              <I.trash className="w-4 h-4"/>
+            </button>
+          </div>
+          <div className="flex gap-1 flex-wrap mt-2" role="group" aria-label={`Routine ${i + 1} days`}>
+            {WEEK_DOWS.filter(w => habitDays.includes(w)).map(w => {
+              const on = !d.days.length || d.days.includes(w);
+              return (
+                <button key={w} type="button" aria-pressed={on}
+                  onClick={() => {
+                    const cur = d.days.length ? d.days : habitDays;
+                    const next = on ? cur.filter(x => x !== w) : [...cur, w].sort();
+                    if (!next.length) return;
+                    set(d.id, { days: next.length === habitDays.length ? [] : next });
+                  }}
+                  className={`btn px-2 py-1 rounded-md text-[11px] font-mono ${on ? 'bg-strategy text-ink-950 font-semibold' : 'border border-ink-700 text-bone-400'}`}>
+                  {DAY_SHORT[w]}
+                </button>
+              );
+            })}
+          </div>
+          <textarea value={d.text} onChange={e => set(d.id, { text: e.target.value })} rows={Math.min(8, Math.max(3, d.text.split('\n').length + 1))}
+            aria-label={`Routine ${i + 1} steps`} placeholder={'One step per line — paste it from your notes\nCleanser\nVitamin C serum\nSPF 50'}
+            className="mt-2 w-full bg-ink-800 border border-ink-700 rounded-lg px-2.5 py-2 text-sm text-bone-100 leading-relaxed"/>
+        </div>
+      ))}
+      <button type="button" onClick={add} data-testid="routine-add"
+        className="btn-ghost text-sm flex items-center gap-1.5"><I.plus className="w-4 h-4"/>{drafts.length ? 'Add another routine' : 'Add a routine'}</button>
+      {drafts.length > 0 && (
+        <div className="text-[11px] text-bone-400 leading-snug">
+          Different routine on different days or times? Add one for each. The habit shows the one due now.
+        </div>
+      )}
+    </div>
+  );
+}
+
 function HabitChecklist({ habits, log, toggle, state, setState }) {
   /* Which habit's time picker is open. One at a time — this sits in a
      narrow column and two open at once would push the list around. */
@@ -7696,14 +7668,11 @@ function HabitChecklist({ habits, log, toggle, state, setState }) {
   const dKey = state.ui.selectedDate;
 
   return (
-    <div className="space-y-3">
+    <div className="card-soft p-3 space-y-3">
       {grouped.map(g => (
-        <div key={g.pillar.id} className="card-soft p-3">
-          <div className="flex items-center justify-between mb-2">
-            <div className="text-[10px] font-mono tracking-widest" style={{ color: g.pillar.color }}>{g.pillar.name.toUpperCase()}</div>
-            <div className="font-display italic text-bone-400 text-xs" style={{ direction:'rtl' }}>{g.pillar.arabic}</div>
-          </div>
-          <div className="space-y-1">
+        <div key={g.pillar.id}>
+          <div className="text-[10px] font-mono tracking-widest mb-1 px-1.5" style={{ color: g.pillar.color }}>{g.pillar.name.toUpperCase()}</div>
+          <div className="space-y-0.5">
             {g.items.map(h => {
               const on = !!log[h.id];
               const run = habitStreakRun(state, h, sel), s = run.streak;
@@ -7742,6 +7711,7 @@ function HabitChecklist({ habits, log, toggle, state, setState }) {
                       </button>
                     )}
                   </div>
+                  {setState && <div className="pl-7"><RoutineFor h={h} state={state} setState={setState} dKey={dKey} color={g.pillar.color}/></div>}
                   {scheduling === h.id && setState && (
                     <HabitSlotPicker habit={h} slot={slot} onClose={()=>setScheduling(null)}
                       onSave={(next)=>{ setState(st => saveHabitWithSlot(st, h, next)); setScheduling(null); }}/>
@@ -8304,10 +8274,8 @@ function HabitsView({ state, setState }) {
   return (
     <div className="pt-6 fadeUp">
       <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
-        <SectionHeading kicker="Discipline" title="Habits across the five pillars"
-          sub={reordering
-            ? 'Drag habits into your preferred order'
-            : `${DAY_NAMES[dow]} ${sel.getDate()} ${MONTHS[sel.getMonth()]} · tap the circle to tick one off`}/>
+        <SectionHeading title={`${DAY_NAMES[dow]} ${sel.getDate()} ${MONTHS[sel.getMonth()]}`}
+          sub={reordering ? 'Drag habits into your preferred order' : null}/>
         <div className="flex gap-2 shrink-0">
           {!reordering && (
             <button onClick={()=>setAdding(true)} className="btn-primary text-sm flex items-center gap-1.5"><I.plus className="w-4 h-4"/>New habit</button>
@@ -8371,7 +8339,7 @@ function HabitsView({ state, setState }) {
                       ? `Nothing scheduled for ${DAY_NAMES[dow]}.`
                       : 'No habits here yet — add your first.'}/>
                   : due.map(h => (
-                      <HabitRow key={h.id} h={h} state={state} sel={sel} on={!!log[h.id]}
+                      <HabitRow key={h.id} h={h} state={state} setState={setState} sel={sel} on={!!log[h.id]}
                         onToggle={()=>toggle(h.id)} onEdit={()=>setEditing(h)}
                         onTogglePrayer={p => toggle(fardSalahId(p))}/>
                     ))}
@@ -8385,7 +8353,7 @@ function HabitsView({ state, setState }) {
                   <div className="font-mono text-[10px] tracking-widest text-bone-400 mb-2">RESTING · NOT COUNTED TODAY</div>
                   <div className="space-y-2">
                     {resting.map(h => (
-                      <HabitRow key={h.id} h={h} state={state} sel={sel} on={!!log[h.id]}
+                      <HabitRow key={h.id} h={h} state={state} setState={setState} sel={sel} on={!!log[h.id]}
                         onToggle={()=>toggle(h.id)} onEdit={()=>setEditing(h)}
                         onTogglePrayer={p => toggle(fardSalahId(p))}/>
                     ))}
@@ -8435,7 +8403,7 @@ function HabitsView({ state, setState }) {
    stays findable and editable, but loses the tick: every completion
    figure in the app counts scheduled days only, so a tick there would
    be a control that changes nothing you can see. */
-function HabitRow({ h, state, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
+function HabitRow({ h, state, setState, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
                     reordering, isDragging, isDragOver, onDragStart, onDragOver, onDrop }) {
   const p    = pillarByIdFromState(h.pillar, state);
   const slot = slotForHabit(state, h.id);
@@ -8454,7 +8422,7 @@ function HabitRow({ h, state, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
 
   return (
     <div data-testid="habit-row" data-habit={h.id} data-done={on ? '1' : '0'}
-      className={`card-soft flex items-center gap-3 p-3 transition-opacity ${offDay && !reordering ? 'opacity-55' : ''} ${isDragging ? 'opacity-40' : ''} ${reordering ? 'cursor-grab' : ''}`}
+      className={`card-soft p-3 transition-opacity ${offDay && !reordering ? 'opacity-55' : ''} ${isDragging ? 'opacity-40' : ''} ${reordering ? 'cursor-grab' : ''}`}
       draggable={reordering}
       onDragStart={reordering ? onDragStart : undefined}
       onDragOver={reordering ? onDragOver : undefined}
@@ -8467,6 +8435,7 @@ function HabitRow({ h, state, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
         ...(isDragOver ? { borderColor: p.color, background: `linear-gradient(${p.color}14, ${p.color}14), var(--s12)` } : {}),
       }}>
 
+      <div className="flex items-center gap-3">
       {reordering && (
         <I.drag className="w-4 h-4 text-bone-500 shrink-0"/>
       )}
@@ -8542,6 +8511,10 @@ function HabitRow({ h, state, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
           <I.check className="w-4 h-4"/>
         </button>
       )}
+      </div>
+      {setState && !offDay && !reordering && (
+        <div className="pl-14"><RoutineFor h={h} state={state} setState={setState} dKey={selKey} color={p.color}/></div>
+      )}
     </div>
   );
 }
@@ -8557,6 +8530,7 @@ function HabitModal({ habit, state, onClose, onSave, onDelete }) {
   const [icon, setIcon] = useState(habit?.icon || '');
   const [iconOpen, setIconOpen] = useState(false);
   const [error, setError] = useState('');
+  const [routines, setRoutines] = useState(() => (habit?.routine || []).map(routineToDraft));
   const accent = pillarByIdFromState(pillar, state);
 
   /* The habit's slot on the calendar, if it has one. Held as a time and a
@@ -8580,8 +8554,13 @@ function HabitModal({ habit, state, onClose, onSave, onDelete }) {
     if (!days.length) { setError('Pick at least one day.'); return; }
     const id = habit?.id || `h-${Date.now()}`;
     const start = (!anchor && slotAt) ? fromHM(slotAt) : null;
+    /* A routine for days the habit no longer runs on goes with them. */
+    const routine = routines.map(routineFromDraft).filter(v => v.steps.length)
+      .map(v => ({ ...v, kept: v.days.filter(d => days.includes(d)) }))
+      .filter(v => !v.days.length || v.kept.length)
+      .map(({ kept, ...v }) => ({ ...v, days: kept }));
     onSave(
-      { id, name: name.trim(), pillar, days, created: habit?.created || Date.now(), reminder: reminder || null, icon: icon || null, salahAnchor: anchor || null, modifiedAt: Date.now(),
+      { id, name: name.trim(), pillar, days, created: habit?.created || Date.now(), reminder: reminder || null, icon: icon || null, salahAnchor: anchor || null, routine: routine.length ? routine : null, modifiedAt: Date.now(),
         /* Renaming Fard Prayers must not turn it back into an ordinary habit. */
         ...(habit?.fard ? { fard: true } : {}) },
       /* When using a prayer anchor the slot is computed dynamically — no
@@ -8646,6 +8625,9 @@ function HabitModal({ habit, state, onClose, onSave, onDelete }) {
           <button onClick={()=>setDays([1,2,3,4,5])} className="text-[10px] font-mono tracking-wider text-bone-400 hover:text-bone-100">WEEKDAYS</button>
           <button onClick={()=>setDays([1,4])} className="text-[10px] font-mono tracking-wider text-deen hover:text-bone-100">MON/THU</button>
         </div>
+      </Field>
+      <Field label="Routine (optional)">
+        <RoutineEditor drafts={routines} setDrafts={setRoutines} habitDays={days}/>
       </Field>
       {/* A habit with a slot in the day is a block on the timeline, and can
           carry the block alerts — 15 and 5 minutes before, 5 before the end
@@ -8801,7 +8783,7 @@ function TasksView({ state, setState }) {
       )}
       {/* lists sidebar */}
       <aside className="col-span-12 md:col-span-3">
-        <SectionHeading kicker="Lists" title="Projects" sub="Group what belongs together"/>
+        <SectionHeading title="Lists"/>
         <div className="card-soft p-2 space-y-0.5">
           <ListButton active={activeList==='all'} onClick={()=>setActiveList('all')} label="All tasks" count={state.tasks.length} color="#f4f3ee"/>
           {state.lists.map(l => (
@@ -8825,7 +8807,7 @@ function TasksView({ state, setState }) {
       {/* tasks */}
       <section className="col-span-12 md:col-span-9">
         <div className="flex items-end justify-between mb-3 gap-3 flex-wrap">
-          <SectionHeading kicker="Tasks" title={activeList==='all' ? 'All tasks' : (state.lists.find(l=>l.id===activeList)?.name || 'Tasks')} sub={`${filtered.length} item${filtered.length===1?'':'s'}`}/>
+          <SectionHeading title={activeList==='all' ? 'All tasks' : (state.lists.find(l=>l.id===activeList)?.name || 'Tasks')} sub={`${filtered.length} item${filtered.length===1?'':'s'}`}/>
           <div className="seg" role="group" aria-label="Task filter">
             {['open','done','all'].map(f => (
               <button key={f} onClick={()=>setFilter(f)} aria-pressed={filter===f}>{f.toUpperCase()}</button>
@@ -8881,7 +8863,7 @@ function MatrixView({ state, setState }) {
   return (
     <div className="pt-6 fadeUp">
       <div className="flex items-end justify-between mb-3 gap-3 flex-wrap">
-        <SectionHeading kicker="Eisenhower" title="The matrix" sub="Drag tasks between quadrants · or assign at capture"/>
+        <SectionHeading title="Matrix" sub="Drag tasks between quadrants"/>
         <div className="text-xs text-bone-400 italic max-w-md">
           “What is important is seldom urgent and what is urgent is seldom important.” — D. Eisenhower
         </div>
@@ -9086,7 +9068,7 @@ function AdminOverview({ state, setState }) {
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between gap-4 flex-wrap">
-        <SectionHeading kicker="Admin · 01" title="The numbers don't lie" sub={`${rangeLabel} view across the five pillars`}/>
+        <SectionHeading title="The numbers don't lie" sub={`${rangeLabel} view`}/>
         <div className="seg overflow-x-auto no-scrollbar" role="group" aria-label="Stats range">
           {STAT_RANGES.map(r => (
             <button key={r.value} onClick={() => setStatsRange(r.value)}
@@ -9332,7 +9314,7 @@ function AdminView({ state, setState, hydrate, theme, setTheme, background, chan
 
         {tab === 'setup' && (
           <>
-            <SectionHeading kicker={section.kicker} title={section.title} sub={section.sub}/>
+            <SectionHeading title={section.title} sub={section.sub}/>
             <HolidayCard state={state} setState={setState}/>
             <DistressCard state={state} setState={setState}/>
             <AdminCard state={state} setState={setState}/>
@@ -9342,7 +9324,7 @@ function AdminView({ state, setState, hydrate, theme, setTheme, background, chan
 
         {tab === 'alerts' && (
           <>
-            <SectionHeading kicker={section.kicker} title={section.title} sub={section.sub}/>
+            <SectionHeading title={section.title} sub={section.sub}/>
             <NotificationsCard state={state} setState={setState}/>
             <GoalReminderCard state={state} setState={setState}/>
           </>
@@ -9350,7 +9332,7 @@ function AdminView({ state, setState, hydrate, theme, setTheme, background, chan
 
         {tab === 'look' && (
           <>
-            <SectionHeading kicker={section.kicker} title={section.title} sub={section.sub}/>
+            <SectionHeading title={section.title} sub={section.sub}/>
             <ThemeCard theme={theme} setTheme={setTheme}/>
             {theme === 'cafe' && <CafeAmbienceCard/>}
             <GlassCard glass={glass} setGlass={setGlass}/>
@@ -9361,7 +9343,7 @@ function AdminView({ state, setState, hydrate, theme, setTheme, background, chan
 
         {tab === 'system' && (
           <>
-            <SectionHeading kicker={section.kicker} title={section.title} sub={section.sub}/>
+            <SectionHeading title={section.title} sub={section.sub}/>
             <SyncCard status={syncStatus} onConfigure={onConfigureSync} onDisconnect={onDisconnect}/>
             <AppZone />
             <DangerZone state={state} setState={setState} hydrate={hydrate}/>
@@ -11072,7 +11054,7 @@ function PomodoroView({ state, setState, pomo }) {
 
   return (
     <div className="max-w-4xl mx-auto pt-6 fadeUp">
-      <SectionHeading kicker="04 / Focus" title="Focus timer" sub="Aimed at a pillar, a habit or a task · cycle through breaks, or run one session and stop · runs in the background"/>
+      <SectionHeading title="Focus timer"/>
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 mt-2">
 
@@ -11838,8 +11820,7 @@ function BeatsView() {
 
   return (
     <div className="max-w-4xl mx-auto pt-6 fadeUp">
-      <SectionHeading kicker="05 / Beats" title="Binaural beats"
-        sub="Headphones on · keeps playing on every tab and in the background · sits underneath your music, recitation or video"/>
+      <SectionHeading title="Binaural beats" sub="Headphones on · keeps playing in the background"/>
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 mt-2">
 
@@ -13158,7 +13139,7 @@ function GoalsView({ state, setState }) {
   return (
     <div className="pt-6 fadeUp">
       <div className="flex items-end justify-between mb-6">
-        <SectionHeading kicker="Vision" title="Goals across time" sub="From lifetime mission to this quarter's focus"/>
+        <SectionHeading title="Goals"/>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

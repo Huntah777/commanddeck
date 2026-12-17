@@ -28,15 +28,15 @@ test.describe('Tasks and the Matrix on one page', () => {
     await nav(page).getByRole('button', { name: 'Tasks' }).click();
 
     await expect(page.getByTestId('task-mode-tasks')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('Projects')).toBeVisible();           // the list, with its lists sidebar
+    await expect(page.getByRole('heading', { name: 'Lists' })).toBeVisible();           // the list, with its lists sidebar
 
     await page.getByTestId('task-mode-matrix').click();
-    await expect(page.getByText('The matrix')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Matrix' })).toBeVisible();
     await expect(page.getByText('File the tax return')).toBeVisible();
     await expect(nav(page).getByRole('button', { name: 'Tasks' })).toHaveAttribute('aria-pressed', 'true');   // still the Tasks tab
 
     await page.getByTestId('task-mode-tasks').click();
-    await expect(page.getByText('Projects')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Lists' })).toBeVisible();
   });
 
   test('on a phone, the section menu has no Matrix and reads Tasks while on the matrix', async ({ page }) => {
@@ -44,12 +44,12 @@ test.describe('Tasks and the Matrix on one page', () => {
     const menu = page.getByLabel('Section');
     await expect(menu).toHaveValue('tasks');
     expect(await menu.locator('option').allTextContents()).not.toContain('Matrix');
-    await expect(page.getByText('The matrix')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Matrix' })).toBeVisible();
   });
 
   test('an old ?view=matrix link still opens the matrix', async ({ page }) => {
     await boot(page, 'today', { url: '/?view=matrix' });
-    await expect(page.getByText('The matrix')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Matrix' })).toBeVisible();
     await expect(page.getByTestId('task-mode-matrix')).toHaveAttribute('aria-pressed', 'true');
   });
 });
