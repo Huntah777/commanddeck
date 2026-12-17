@@ -5684,7 +5684,8 @@ function FocusStrip({ state, pomo, setView }) {
   const today = todayKey();
   const focused = (state.pomodoroLogs || []).filter(l => l.date === today).reduce((a, l) => a + (Number(l.mins) || 0), 0);
   return (
-    <div className="card px-4 py-3 flex items-center gap-3 flex-wrap" data-testid="cafe-timer">
+    <div className="card h-full px-4 py-3 lg:p-5 flex items-center gap-3 flex-wrap lg:flex-col lg:flex-nowrap lg:items-stretch lg:justify-between" data-testid="cafe-timer">
+      <div className="flex items-center gap-3 min-w-0 flex-1 lg:flex-none">
       <I.timer className="w-4 h-4 text-strategy shrink-0"/>
       <div className="min-w-0 flex-1">
         <div className="font-display text-[16px] font-semibold text-bone-100 leading-tight">Focus timer</div>
@@ -5692,8 +5693,10 @@ function FocusStrip({ state, pomo, setView }) {
           {targetLabel(session.target) || (focused ? `${fmtFocus(focused)} focused today` : 'No focus time yet today')}
         </div>
       </div>
-      <span className="font-mono text-2xl font-semibold leading-none text-bone-100">{fmtClock(secsLeft)}</span>
-      <div className="flex gap-2">
+      </div>
+      {/* Big in the tall card beside Up next; one line on a phone. */}
+      <span className="font-mono text-2xl lg:text-6xl lg:text-center lg:py-3 font-semibold leading-none text-bone-100">{fmtClock(secsLeft)}</span>
+      <div className="flex gap-2 lg:justify-center">
         <button type="button" onClick={session.running ? pause : start}
           className="btn-primary text-sm flex items-center justify-center gap-2">
           {session.running ? <>{CAFE_PAUSE} Pause</> : <>{CAFE_PLAY} Start {Math.round(effectiveMins(cfg, session))}m {phase.id === 'work' ? 'focus' : 'break'}</>}
@@ -5745,9 +5748,13 @@ function TodayView({ state, setState, pomo, setView }) {
   const wide = scope === 'week' || scope === 'month';
 
   return (
-    <div className={`pt-6 fadeUp space-y-4 ${wide ? '' : 'max-w-3xl mx-auto'}`}>
-      <UpNext state={state} setState={setState} setView={setView} dKey={dKey} tasks={tasksToday} overdue={overdue}/>
-      {pomo && <FocusStrip state={state} pomo={pomo} setView={setView}/>}
+    <div className="pt-6 fadeUp space-y-4">
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className={pomo ? 'lg:col-span-2' : 'lg:col-span-3'}>
+          <UpNext state={state} setState={setState} setView={setView} dKey={dKey} tasks={tasksToday} overdue={overdue}/>
+        </div>
+        {pomo && <FocusStrip state={state} pomo={pomo} setView={setView}/>}
+      </div>
       {/* Calendar — day, week or month */}
       <section className="pt-2">
         <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
@@ -6009,7 +6016,10 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
   return (
     <div className="card overflow-hidden" data-testid="agenda">
       <SalahStrip salah={salah}/>
-      <div ref={scrollerRef} className="scrollbar" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
+      {/* On a wide screen the day's list has the room for a panel beside
+          it: what's on now, what's next, how much of the day is free. */}
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px]">
+      <div ref={scrollerRef} className="scrollbar min-w-0" style={{ maxHeight: '72vh', overflowY: 'auto' }}>
         {/* Emptiness is about whether anything is BOOKED, not whether
             there are rows — on today there is always at least the now
             marker, and a day showing only a red line is not a day that
@@ -6174,6 +6184,8 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
           </div>
         )}
       </div>
+      <DayPanel rows={rows} isToday={isToday} nowMin={nowMin} log={log} state={state} sel={sel}/>
+      </div>
 
       {(editing || adding) && (
         <BlockModal
@@ -6186,6 +6198,94 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
         />
       )}
     </div>
+  );
+}
+
+/* Beside the agenda, on a wide screen: the day boiled down. Today, that's
+   what's on now and how long it has left, what's next, the next prayer,
+   and what's left of the day; any other day, how full it is. */
+function DayPanel({ rows, isToday, nowMin, log, state, sel }) {
+  const all = rows.filter(r => r.kind === 'block').map(r => r.block);
+  const endOf = (b) => b.end > b.start ? b.end : b.end + 1440;
+  const plain = all.filter(b => !b.isSalah);
+  const byStart = (a, b) => a.start - b.start;
+  const now = isToday ? plain.filter(b => b.start <= nowMin && nowMin < endOf(b)).sort((a, b) => b.start - a.start)[0] : null;
+  const next = isToday ? plain.filter(b => b.start > nowMin).sort(byStart)[0] : null;
+  const prayer = isToday ? all.filter(b => b.isSalah && b.start > nowMin).sort(byStart)[0] : null;
+  /* Booked and free time between the start of the day (or now) and its end. */
+  const from = isToday ? Math.max(nowMin, DAY_START_MIN) : DAY_START_MIN, to = DAY_END_MIN;
+  const spans = plain.map(b => [Math.max(b.start, from), Math.min(endOf(b), to)]).filter(([s, e]) => e > s).sort((a, b) => a[0] - b[0]);
+  let booked = 0, reach = from;
+  for (const [s, e] of spans) { if (e > reach) { booked += e - Math.max(s, reach); reach = e; } }
+  const free = Math.max(0, to - from - booked);
+  const done = plain.filter(b => blockDone(b, log)).length;
+  const inMins = (m) => m <= 0 ? 'now' : `in ${durLabel(m)}`;
+  const label = 'text-[10px] font-mono tracking-widest text-bone-400 mb-1';
+  const accent = (b) => b.isSalah ? '#10b981' : blockAccent(b, state).color;
+  return (
+    <aside className="hidden lg:flex flex-col gap-5 p-5 border-l border-ink-700" data-testid="day-panel">
+      {isToday ? <>
+        <div data-testid="day-panel-now">
+          <div className={label}>NOW</div>
+          {now ? <>
+            <div className="font-display text-lg text-bone-100 leading-tight truncate">{now.title}</div>
+            <div className="text-xs text-bone-400 mt-0.5">{durLabel(endOf(now) - nowMin)} left · until {toHM(now.end)}</div>
+            <div className="mt-2 h-1.5 rounded-full bg-ink-700 overflow-hidden">
+              <div className="h-full rounded-full" style={{ width: `${Math.round((nowMin - now.start) / (endOf(now) - now.start) * 100)}%`, background: accent(now) }}/>
+            </div>
+          </> : (
+            <div className="font-display text-lg text-bone-100 leading-tight">
+              {next ? `Free until ${toHM(next.start)}` : 'Free for the rest of the day'}
+            </div>
+          )}
+        </div>
+        {next && (
+          <div data-testid="day-panel-next">
+            <div className={label}>NEXT</div>
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: accent(next) }}/>
+              <span className="text-sm text-bone-100 truncate">{next.title}</span>
+            </div>
+            <div className="text-xs text-bone-400 mt-0.5">{toHM(next.start)} · {inMins(next.start - nowMin)}</div>
+          </div>
+        )}
+        {prayer && (
+          <div data-testid="day-panel-prayer">
+            <div className={label}>NEXT PRAYER</div>
+            <div className="text-sm text-bone-100">{prayer.title} <span className="text-bone-400">· {toHM(prayer.start)}</span></div>
+            <div className="text-xs text-bone-400 mt-0.5">{inMins(prayer.start - nowMin)}</div>
+          </div>
+        )}
+      </> : (
+        <div>
+          <div className={label}>{DAY_NAMES[sel.getDay()].toUpperCase()}</div>
+          <div className="font-display text-lg text-bone-100 leading-tight">
+            {plain.length ? `${plain.length} ${plain.length === 1 ? 'thing' : 'things'} planned` : 'Nothing planned'}
+          </div>
+          {plain.length > 0 && (
+            <div className="text-xs text-bone-400 mt-0.5">{toHM([...plain].sort(byStart)[0].start)} – {toHM(Math.max(...plain.map(endOf)) % 1440)}</div>
+          )}
+        </div>
+      )}
+      <div data-testid="day-panel-time">
+        <div className={label}>{isToday ? 'REST OF THE DAY' : 'THE DAY'} · {toHM(from)}–{toHM(to)}</div>
+        <div className="flex h-2 rounded-full overflow-hidden bg-ink-700">
+          <div style={{ width: `${to > from ? booked / (to - from) * 100 : 0}%`, background: '#d4a373' }}/>
+        </div>
+        <div className="flex justify-between text-xs text-bone-400 mt-1">
+          <span>{durLabel(booked) || '0m'} booked</span><span>{durLabel(free) || '0m'} free</span>
+        </div>
+      </div>
+      {plain.length > 0 && (
+        <div data-testid="day-panel-done">
+          <div className={label}>DONE</div>
+          <div className="flex items-baseline gap-2">
+            <span className="font-display text-2xl text-bone-100">{done}<span className="text-bone-400 text-base"> / {plain.length}</span></span>
+            <span className="text-xs text-bone-400">on the calendar</span>
+          </div>
+        </div>
+      )}
+    </aside>
   );
 }
 
