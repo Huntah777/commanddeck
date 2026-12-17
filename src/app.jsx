@@ -5685,20 +5685,21 @@ function FocusStrip({ state, pomo, setView }) {
   const focused = (state.pomodoroLogs || []).filter(l => l.date === today).reduce((a, l) => a + (Number(l.mins) || 0), 0);
   return (
     <div className="card h-full px-4 py-3 lg:p-5 flex items-center gap-3 flex-wrap lg:flex-col lg:flex-nowrap lg:items-stretch lg:justify-between" data-testid="cafe-timer">
-      <div className="flex items-center gap-3 min-w-0 flex-1 lg:flex-none">
+      <div className="flex items-center gap-3 min-w-[9rem] flex-1 lg:flex-none">
       <I.timer className="w-4 h-4 text-strategy shrink-0"/>
       <div className="min-w-0 flex-1">
-        <div className="font-display text-[16px] font-semibold text-bone-100 leading-tight">Focus timer</div>
+        <div className="font-display text-[16px] font-semibold text-bone-100 leading-tight whitespace-nowrap">Focus timer</div>
         <div className="text-xs text-bone-400 truncate">
           {targetLabel(session.target) || (focused ? `${fmtFocus(focused)} focused today` : 'No focus time yet today')}
         </div>
       </div>
       </div>
       {/* Big in the tall card beside Up next; one line on a phone. */}
-      <span className="font-mono text-2xl lg:text-6xl lg:text-center lg:py-3 font-semibold leading-none text-bone-100">{fmtClock(secsLeft)}</span>
-      <div className="flex gap-2 lg:justify-center">
+      <span className="font-mono text-2xl lg:text-6xl lg:text-center lg:py-3 font-semibold leading-none text-bone-100 shrink-0">{fmtClock(secsLeft)}</span>
+      {/* A line of their own on a phone, where they don't fit beside the clock. */}
+      <div className="flex gap-2 w-full sm:w-auto lg:w-full lg:justify-center">
         <button type="button" onClick={session.running ? pause : start}
-          className="btn-primary text-sm flex items-center justify-center gap-2">
+          className="btn-primary text-sm flex items-center justify-center gap-2 flex-1 sm:flex-none">
           {session.running ? <>{CAFE_PAUSE} Pause</> : <>{CAFE_PLAY} Start {Math.round(effectiveMins(cfg, session))}m {phase.id === 'work' ? 'focus' : 'break'}</>}
         </button>
         <button type="button" onClick={() => setView('focus')} className="btn-ghost text-sm">Open</button>
