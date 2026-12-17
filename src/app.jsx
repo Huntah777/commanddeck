@@ -1816,6 +1816,25 @@ function parseStep(line) {
   const plan = {};
   let m;
   if ((m = take(/@?\s*(\d+(?:\.\d+)?)\s*(kgs?|lbs?)\b/i))) { plan.weight = Number(m[1]); plan.unit = /^l/i.test(m[2]) ? 'lb' : 'kg'; }
+  /* EMOM — every minute on the minute (E2MOM: every two): "EMOM 10 min: 5
+     pull-ups", "KB swings EMOM 12 10 reps @16kg". Its length is minutes;
+     a number of rounds also does ("EMOM x8"). */
+  if (/\be\d*mom\b/i.test(s)) {
+    const every = (+(s.match(/\be(\d+)mom\b/i)?.[1]) || 1) * 60;
+    let rounds = null, reps = null;
+    if ((m = take(new RegExp(`\\be\\d*mom\\s*(\\d+(?:\\.\\d+)?)\\s*${DUR_UNIT}?(?=[\\s:,]|$)`, 'i'))))
+      rounds = Math.round((m[2] ? durSecs(m[1], m[2]) : Number(m[1]) * 60) / every);
+    else {
+      take(/\be\d*mom\b/i);
+      if ((m = take(new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*${DUR_UNIT}\\b`, 'i')))) rounds = Math.round(durSecs(m[1], m[2]) / every);
+      else if ((m = take(/\b(\d+)\s*(?:rounds?|sets?)\b/i)) || (m = take(/[x×]\s*(\d+)\b/))) rounds = +m[1];
+    }
+    if ((m = take(/\b(\d+)\s*reps?\b/i)) || (m = take(/^[\s:,–—-]*(\d+)\s+(?=\D)/))) reps = +m[1];
+    const name = s.replace(/\s+/g, ' ').replace(/^[\s:,–—-]+|[\s:,–—@-]+$/g, '').trim();
+    return { name: name || 'EMOM',
+             plan: { kind: 'emom', sets: Math.max(1, Math.min(rounds || 10, 60)), every, reps, secs: null,
+                     weight: plan.weight ?? null, unit: plan.unit || 'kg' } };
+  }
   const amrap = !!take(/\bamrap\b/i);
   if ((m = take(new RegExp(`\\b(\\d+)\\s*[x×]\\s*(\\d+(?:\\.\\d+)?)\\s*${DUR_UNIT}\\b`, 'i')))) { plan.sets = +m[1]; plan.secs = durSecs(m[2], m[3]); }
   else if ((m = take(new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*${DUR_UNIT}\\s*[x×]\\s*(\\d+)\\b`, 'i')))) { plan.secs = durSecs(m[1], m[2]); plan.sets = +m[3]; }
@@ -1836,6 +1855,7 @@ function planSummary(p) {
   if (!p) return '';
   const w = p.weight != null ? ` @ ${p.weight} ${p.unit}` : '';
   if (p.kind === 'timed') return `${p.sets > 1 ? `${p.sets} × ` : ''}${fmtDur(p.secs)}${w}`;
+  if (p.kind === 'emom') return `${p.every === 60 ? `EMOM ${p.sets} min` : `Every ${p.every / 60} min × ${p.sets}`}${p.reps ? ` · ${p.reps} reps` : ''}${w}`;
   if (p.kind === 'amrap') return `AMRAP${p.secs ? ` in ${fmtDur(p.secs)}` : ''}${p.sets > 1 ? ` · ${p.sets} sets` : ''}${w}`;
   return `${p.sets} ${p.sets === 1 ? 'set' : 'sets'}${p.reps ? ` × ${p.reps} reps` : ''}${w}`;
 }
@@ -7642,6 +7662,16 @@ function RoutineStep({ h, st, state, setState, dKey, color }) {
         <span data-testid="workout-plan">{planSummary(plan)}</span>
         {lastText && <span data-testid="workout-last"> · last {DAY_SHORT[parseKey(last.date).getDay()]}: {lastText}</span>}
       </div>
+      {plan.kind === 'emom' && (
+        <EmomClock every={plan.every} rounds={plan.sets} label={name} color={color}
+          onRound={(i) => setState(s => {
+            /* The minute is up: that round is done, at what's in its row. */
+            const cur = (s.workoutLogs || []).find(w => w.id === workoutLogId(dKey, h.id, st.id))?.sets?.[i];
+            if (cur?.done) return s;
+            return logWorkoutSet(s, dKey, h.id, st.id, i, { done: true, reps: cur?.reps ?? plan.reps ?? null,
+              weight: cur?.weight ?? plan.weight ?? last?.sets?.[i]?.weight ?? null }, plan.sets);
+          })}/>
+      )}
       <div className="mt-1 space-y-1">
         {Array.from({ length: plan.sets }, (_, i) => (
           <WorkoutSet key={i} i={i} name={name} plan={plan} saved={log?.sets?.[i]} prev={last?.sets?.[i]} color={color}
@@ -7664,9 +7694,15 @@ function WorkoutSet({ i, name, plan, saved, prev, color, onSave }) {
   const values = () => ({ ...(plan.kind !== 'timed' ? { reps: num(reps) } : {}), ...(weighted ? { weight: num(weight) } : {}),
     /* An AMRAP keeps how long it ran, when the clock was used. */
     ...(plan.kind === 'amrap' && timeUsed.current ? { secs: timeUsed.current } : {}) });
-  /* Edits to a done set are kept as you leave the box. */
-  const commit = () => { if (done) onSave(values()); };
-  const label = plan.kind === 'timed' ? `Round ${i + 1}` : `Set ${i + 1}`;
+  /* What you type is kept as you leave the box — for a done set, a
+     correction; for one still to do, what it will be ticked at (an EMOM's
+     minute ticks its round by itself). */
+  const commit = () => {
+    const v = values();
+    if (Object.keys(v).some(k => (saved?.[k] ?? null) !== v[k])) onSave(v);
+  };
+  const label = plan.kind === 'timed' || (plan.kind === 'emom' && plan.every !== 60) ? `Round ${i + 1}`
+              : plan.kind === 'emom' ? `Min ${i + 1}` : `Set ${i + 1}`;
   const aria = `${name} ${label.toLowerCase()}`;
   const clock = plan.kind === 'timed' || plan.kind === 'amrap';
   const box = 'bg-ink-800 border border-ink-700 rounded px-1.5 py-0.5 text-xs text-bone-100 font-mono text-center';
@@ -7696,6 +7732,51 @@ function WorkoutSet({ i, name, plan, saved, prev, color, onSave }) {
         <I.check className="w-3 h-3"/>
       </button>
     </div>
+  );
+}
+
+/* An EMOM's one clock: it runs the whole block, chimes on every minute
+   (or every two, for E2MOM), and each minute that ends ticks its round. */
+function EmomClock({ every, rounds, label, color, onRound }) {
+  const total = every * rounds;
+  const [run, setRun] = useState({ since: null, banked: 0 });
+  const [, tick] = useState(0);
+  const reported = useRef(0);
+  const used = Math.min(total, run.banked + (run.since ? Math.floor((Date.now() - run.since) / 1000) : 0));
+  const finished = used >= total;
+  useEffect(() => {
+    if (!run.since) return;
+    const id = setInterval(() => tick(n => n + 1), 250);
+    return () => clearInterval(id);
+  }, [run.since]);
+  useEffect(() => {
+    const ended = Math.min(rounds, Math.floor(used / every));
+    if (ended <= reported.current) return;
+    for (let i = reported.current; i < ended; i++) onRound(i);
+    reported.current = ended;
+    ToneCue.play(ended >= rounds ? 'done' : 'top');
+    try { navigator.vibrate?.(200); } catch {}
+    if (ended >= rounds) setRun({ since: null, banked: total });
+  });
+  const toggle = () => {
+    ToneCue.unlock();
+    if (run.since) return setRun({ since: null, banked: used });
+    if (finished) reported.current = 0;
+    setRun({ since: Date.now(), banked: finished ? 0 : used });
+  };
+  const round = Math.min(rounds, Math.floor(used / every) + 1);
+  const state = run.since ? 'Pause' : used === 0 ? 'Start' : finished ? 'Restart' : 'Resume';
+  return (
+    <button type="button" onClick={toggle} data-testid="emom-clock" data-running={run.since ? '1' : '0'}
+      aria-label={`${state} EMOM: ${label}`}
+      className="btn mt-1 w-full px-3 py-1.5 rounded-lg border text-xs font-mono flex items-center gap-2"
+      style={run.since ? { borderColor: color, color } : { borderColor: 'var(--s4)' }}>
+      {run.since ? CAFE_PAUSE : CAFE_PLAY}
+      <span data-testid="emom-status">
+        {finished ? 'Done' : used === 0 ? `Start · ${fmtDur(total)}` : `${every === 60 ? 'Min' : 'Round'} ${round} of ${rounds}`}
+      </span>
+      {!finished && used > 0 && <span className="ml-auto" data-testid="emom-left">{fmtMMSS(every - (used % every))}</span>}
+    </button>
   );
 }
 
@@ -7825,7 +7906,8 @@ function RoutineEditor({ drafts, setDrafts, habitDays }) {
           Different routine on different days or times? Add one for each. The habit shows the one due now.
           For workouts, write it as you would in your notes: <span className="font-mono">Squat 5x5 @100kg</span>,{' '}
           <span className="font-mono">Plank 3 x 1min</span>, <span className="font-mono">Pull-ups AMRAP x3</span>,{' '}
-          <span className="font-mono">AMRAP 10 min: burpees</span>, <span className="font-mono">Burpees AMRAP 3 x 5min</span>.
+          <span className="font-mono">AMRAP 10 min: burpees</span>, <span className="font-mono">Burpees AMRAP 3 x 5min</span>,{' '}
+          <span className="font-mono">EMOM 10 min: 5 pull-ups</span>, <span className="font-mono">E2MOM 12 min: 3 cleans @60kg</span>.
           An AMRAP with no time gets a stopwatch.
         </div>
       )}

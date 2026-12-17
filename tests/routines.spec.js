@@ -296,6 +296,44 @@ test.describe('workout steps', () => {
     expect([w.sets[0].reps, w.sets[0].secs]).toEqual([12, 45]);
   });
 
+  test('EMOM: one clock for the block; each minute that ends ticks its round at what its row says', async ({ page }) => {
+    await boot(page, { at: `${WED}T18:00:00`, day: WED, state: LIFT([{ id: 'kb', text: 'KB swings EMOM 3 min 10 reps @16kg' }]) });
+    await openGym(page);
+    await expect(page.getByTestId('workout-plan')).toHaveText('EMOM 3 min · 10 reps @ 16 kg');
+    await expect(page.getByTestId('workout-set')).toHaveCount(3);
+    await page.getByLabel('KB swings min 2 reps').fill('8');                 // planned to fall short in the second minute
+    await page.getByLabel('KB swings min 2 weight').click();
+
+    await page.getByRole('button', { name: 'Start EMOM: KB swings' }).click();
+    await page.clock.runFor(20_000);
+    await expect(page.getByTestId('emom-status')).toHaveText('Min 1 of 3');
+    await expect(page.getByTestId('emom-left')).toHaveText('0:40');
+    await page.clock.runFor(41_000);
+    await expect(page.getByTestId('emom-status')).toHaveText('Min 2 of 3');
+    await expect(page.getByTestId('workout-progress')).toHaveText('1/3');
+
+    await page.clock.runFor(120_000);
+    await expect(page.getByTestId('emom-status')).toHaveText('Done');
+    await expect(page.getByTestId('workout-step')).toHaveAttribute('data-done', '1');
+    const w = await wlog(page, 'kb');
+    expect(w.sets.map(s => [s.done, s.reps, s.weight])).toEqual([[true, 10, 16], [true, 8, 16], [true, 10, 16]]);
+  });
+
+  test('EMOM: a missed minute can be undone, and pausing stops the clock', async ({ page }) => {
+    await boot(page, { at: `${WED}T18:00:00`, day: WED, state: LIFT([{ id: 'cl', text: 'E2MOM 6 min: 3 cleans @60kg' }]) });
+    await openGym(page);
+    await expect(page.getByTestId('workout-plan')).toHaveText('Every 2 min × 3 · 3 reps @ 60 kg');
+    await page.getByRole('button', { name: 'Start EMOM: cleans' }).click();
+    await page.clock.runFor(121_000);
+    await expect(page.getByTestId('emom-status')).toHaveText('Round 2 of 3');
+    await page.getByRole('button', { name: 'Pause EMOM: cleans' }).click();
+    await page.clock.runFor(300_000);
+    await expect(page.getByTestId('emom-status')).toHaveText('Round 2 of 3');   // paused: no time passes
+
+    await page.getByRole('button', { name: 'Undo: cleans round 1' }).click();
+    await expect(page.getByTestId('workout-progress')).toHaveText('0/3');
+  });
+
   test('the editor shows how each line was read, and a new weight keeps the exercise\'s history', async ({ page }) => {
     await boot(page, { at: `${WED}T18:00:00`, day: WED, state: LIFT([{ id: 'sq', text: 'Squat 5x5 @100kg' }]) });
     await page.getByRole('button', { name: 'Edit Workout' }).click();
