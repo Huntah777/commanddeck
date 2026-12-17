@@ -235,3 +235,15 @@ test.describe('mergeState — saved videos', () => {
     expect(merged.savedVideos.map(v => v.id)).toEqual(['aaaaaaaaaaa']);
   });
 });
+
+test.describe('mergeState — workout logs', () => {
+  test('sets logged on two devices merge per step, newest record winning', () => {
+    const a = { id: 'wl-2026-12-16-h-gym-sq', date: '2026-12-16', habitId: 'h-gym', stepId: 'sq', sets: [{ done: true, reps: 5 }], modifiedAt: ago(5_000) };
+    const a2 = { ...a, sets: [{ done: true, reps: 5 }, { done: true, reps: 4 }], modifiedAt: NOW };
+    const b = { id: 'wl-2026-12-16-h-gym-pl', date: '2026-12-16', habitId: 'h-gym', stepId: 'pl', sets: [{ done: true }], modifiedAt: ago(1_000) };
+    const merged = mergeState({ workoutLogs: [a, b] }, { workoutLogs: [a2] }, NOW);
+    expect(merged.workoutLogs).toHaveLength(2);
+    expect(merged.workoutLogs.find(w => w.stepId === 'sq').sets).toHaveLength(2);
+    expect(merged.workoutLogs.find(w => w.stepId === 'pl')).toBeTruthy();   // absence on one side is not a delete
+  });
+});

@@ -85,7 +85,7 @@ function mergeDeleted(existing, incoming, now) {
 
 const stampOf = (item) => item?.modifiedAt ?? item?.created ?? 0;
 
-/* Merge one id-keyed collection (habits/tasks/lists/blocks/goals/people/savedVideos/musicTracks).
+/* Merge one id-keyed collection (habits/tasks/lists/blocks/goals/people/savedVideos/musicTracks/workoutLogs).
    - An id in both: newer modifiedAt (falling back to created) wins.
    - An id only on one side: kept — absence carries no meaning.
    - A tombstone removes the item unless the item was edited after the
@@ -191,6 +191,8 @@ export function mergeState(existing, body, now = Date.now()) {
     /* Your music's details (name, loop, whether the audio is in R2). The
        audio itself is in R2 — see functions/api/music/[id].js. */
     musicTracks: mergeCollection(existing.musicTracks, incoming.musicTracks, deleted),
+    /* Sets, reps and weights done of a routine's workout steps. */
+    workoutLogs: mergeCollection(existing.workoutLogs, incoming.workoutLogs, deleted),
     pomodoroLogs: unionById(existing.pomodoroLogs, incoming.pomodoroLogs),
     deleted, logs, logsOff,
     admin:    mergeAdmin(existing.admin, incoming.admin),

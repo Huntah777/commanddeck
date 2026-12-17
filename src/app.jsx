@@ -1764,17 +1764,102 @@ function currentRoutine(list, dKey, now = new Date()) {
 /* The habit Today's chip sent you to, for the Habits tab to open on. Read
    once, by the Habits tab as it mounts. */
 let habitToOpen = null;
+const openHabitRoutine = (setState, hid) => {
+  habitToOpen = hid;
+  setState(s => ({ ...s, ui: { ...s.ui, view: 'habits' } }));
+};
 const routineDone = (log, h, v) => v.steps.filter(st => log?.[stepLogId(h.id, st.id)]).length;
-function toggleRoutineStep(s, dKey, h, stepId) {
-  const id = stepLogId(h.id, stepId);
-  if ((s.logs?.[dKey] || {})[id]) return untickHabit(s, dKey, id);
-  let next = tickHabit(s, dKey, id);
-  const habit = (next.habits || []).find(x => x.id === h.id) || h;
-  const all = routinesOn(habit, parseKey(dKey).getDay()).flatMap(v => v.steps);
-  const log = next.logs?.[dKey] || {};
-  if (all.length && all.every(st => log[stepLogId(h.id, st.id)])) next = tickHabit(next, dKey, h.id);
-  return next;
+/* The habit is done exactly when every step of every routine it has that
+   day is done: the last step ticks it, and taking a step back unticks it. */
+function routineSteps(s, dKey, hid) {
+  const habit = (s.habits || []).find(x => x.id === hid);
+  return habit ? routinesOn(habit, parseKey(dKey).getDay()).flatMap(v => v.steps) : [];
 }
+function routineComplete(s, dKey, hid) {
+  const log = s.logs?.[dKey] || {};
+  return routineSteps(s, dKey, hid).every(st => log[stepLogId(hid, st.id)]);
+}
+/* A habit whose routine for the day is still unfinished: it can't be
+   ticked from anywhere until the steps are. */
+const routinePending = (s, dKey, hid) =>
+  routineSteps(s, dKey, hid).length > 0 && !(s.logs?.[dKey] || {})[hid] && !routineComplete(s, dKey, hid);
+function syncRoutineHabit(s, dKey, hid) {
+  if (!routineSteps(s, dKey, hid).length) return s;
+  const complete = routineComplete(s, dKey, hid), on = !!(s.logs?.[dKey] || {})[hid];
+  if (complete && !on) return tickHabit(s, dKey, hid);
+  if (!complete && on) return untickHabit(s, dKey, hid);
+  return s;
+}
+function setRoutineStep(s, dKey, hid, stepId, done) {
+  const id = stepLogId(hid, stepId), was = !!(s.logs?.[dKey] || {})[id];
+  const next = done === was ? s : done ? tickHabit(s, dKey, id) : untickHabit(s, dKey, id);
+  return syncRoutineHabit(next, dKey, hid);
+}
+const toggleRoutineStep = (s, dKey, h, stepId) =>
+  setRoutineStep(s, dKey, h.id, stepId, !(s.logs?.[dKey] || {})[stepLogId(h.id, stepId)]);
+
+/* ── Workout steps ─────────────────────────────────────────────────────
+   A step's own line says how it's done, in the shorthand you'd write in
+   your notes, so a pasted routine works as it is:
+     Bench press 4x8 @60kg      sets × reps, at a weight
+     Plank 3 x 1min             timed: 3 rounds of a minute
+     Pull-ups AMRAP x3          as many reps as you can, 3 sets
+     AMRAP 10 min: burpees      as many as you can in 10 minutes
+   Anything else is a plain tick. What you actually did — each set's reps
+   and weight, each round — is kept in state.workoutLogs, one record per
+   step per day, and the step ticks itself once every set is done. */
+const DUR_UNIT = '(seconds?|secs?|s|minutes?|mins?|m)';
+const durSecs = (n, u) => Math.round(Number(n) * (/^m/i.test(u) ? 60 : 1));
+function parseStep(line) {
+  let s = ` ${String(line || '')} `;
+  const take = (re) => { const m = s.match(re); if (m) s = s.replace(m[0], ' '); return m; };
+  const plan = {};
+  let m;
+  if ((m = take(/@?\s*(\d+(?:\.\d+)?)\s*(kgs?|lbs?)\b/i))) { plan.weight = Number(m[1]); plan.unit = /^l/i.test(m[2]) ? 'lb' : 'kg'; }
+  const amrap = !!take(/\bamrap\b/i);
+  if ((m = take(new RegExp(`\\b(\\d+)\\s*[x×]\\s*(\\d+(?:\\.\\d+)?)\\s*${DUR_UNIT}\\b`, 'i')))) { plan.sets = +m[1]; plan.secs = durSecs(m[2], m[3]); }
+  else if ((m = take(new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*${DUR_UNIT}\\s*[x×]\\s*(\\d+)\\b`, 'i')))) { plan.secs = durSecs(m[1], m[2]); plan.sets = +m[3]; }
+  if (!plan.secs && !amrap && (m = take(/\b(\d+)\s*[x×]\s*(\d+)\b/))) { plan.sets = +m[1]; plan.reps = +m[2]; }
+  if (!plan.secs && (m = take(new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*${DUR_UNIT}\\b`, 'i')))) plan.secs = durSecs(m[1], m[2]);
+  if (!plan.sets && (m = take(/\b(\d+)\s*(?:sets?|rounds?)\b/i))) plan.sets = +m[1];
+  if (!plan.sets && amrap && (m = take(/[x×]\s*(\d+)\b/i))) plan.sets = +m[1];
+  const kind = amrap ? 'amrap' : plan.secs ? 'timed' : plan.reps || plan.sets || plan.weight ? 'sets' : null;
+  const name = s.replace(/\s+/g, ' ').replace(/^[\s:,–—-]+|[\s:,–—@-]+$/g, '').trim();
+  if (!kind) return { name: String(line || '').trim(), plan: null };
+  return { name: name || (amrap ? 'AMRAP' : String(line).trim()),
+           plan: { kind, sets: Math.max(1, Math.min(plan.sets || 1, 20)), reps: plan.reps || null,
+                   secs: plan.secs || null, weight: plan.weight ?? null, unit: plan.unit || 'kg' } };
+}
+const fmtMMSS = (n) => n >= 60 ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : `0:${String(n).padStart(2, '0')}`;
+const fmtDur  = (n) => n % 60 === 0 ? `${n / 60} min` : n > 60 ? fmtMMSS(n) : `${n}s`;
+function planSummary(p) {
+  if (!p) return '';
+  const w = p.weight != null ? ` @ ${p.weight} ${p.unit}` : '';
+  if (p.kind === 'timed') return `${p.sets > 1 ? `${p.sets} × ` : ''}${fmtDur(p.secs)}${w}`;
+  if (p.kind === 'amrap') return `AMRAP${p.secs ? ` in ${fmtDur(p.secs)}` : ''}${p.sets > 1 ? ` · ${p.sets} sets` : ''}${w}`;
+  return `${p.sets} ${p.sets === 1 ? 'set' : 'sets'}${p.reps ? ` × ${p.reps} reps` : ''}${w}`;
+}
+const workoutLogId = (dKey, hid, sid) => `wl-${dKey}-${hid}-${sid}`;
+/* The most recent earlier day this step was done, for "last time". */
+function lastWorkout(s, hid, sid, before) {
+  let best = null;
+  for (const w of s.workoutLogs || []) {
+    if (w.habitId !== hid || w.stepId !== sid || !(w.date < before) || !w.sets?.some(x => x.done)) continue;
+    if (!best || w.date > best.date) best = w;
+  }
+  return best;
+}
+/* Record one set (or round) done or undone, with what was actually lifted. */
+function logWorkoutSet(s, dKey, hid, sid, i, patch, total) {
+  const id = workoutLogId(dKey, hid, sid);
+  const cur = (s.workoutLogs || []).find(w => w.id === id);
+  const sets = Array.from({ length: Math.max(total, cur?.sets?.length || 0) }, (_, k) => ({ ...(cur?.sets?.[k] || { done: false }) }));
+  sets[i] = { ...sets[i], ...patch, ...(patch.done ? { at: Date.now() } : {}) };
+  const item = { id, date: dKey, habitId: hid, stepId: sid, sets, modifiedAt: Date.now() };
+  const next = { ...s, workoutLogs: [...(s.workoutLogs || []).filter(w => w.id !== id), item] };
+  return setRoutineStep(next, dKey, hid, sid, sets.slice(0, total).every(x => x.done));
+}
+
 
 /* Bring Fard Prayers on `dKey` into line with the five prayers: ticked if
    and only if all of them are. Returns `s` itself when nothing needed
@@ -1798,6 +1883,8 @@ function syncFardHabits(s, dKey) {
    they cannot drift apart the way three hand-copied versions of this
    were already starting to. */
 function toggleHabitLog(s, dKey, id) {
+  /* A habit with a routine today is ticked by finishing the routine. */
+  if (routinePending(s, dKey, id)) return s;
   let next = !(s.logs?.[dKey] || {})[id] ? tickHabit(s, dKey, id) : untickHabit(s, dKey, id);
 
   /* If this habit is named after a prayer, keep the calendar's salah block
@@ -2259,6 +2346,10 @@ const SEED = () => ({
      type, added, loop: {start,end,xfade}|null, cloud (audio is in R2),
      modifiedAt }. The audio itself is in R2 and IndexedDB — see MusicStore. */
   musicTracks: [],
+  /* workoutLogs: what was done of a routine's workout steps — one record a
+     step a day: { id, date, habitId, stepId, sets: [{ done, reps, weight,
+     at }], modifiedAt }. A collection, so it syncs per record. */
+  workoutLogs: [],
   /* people: who a task concerns, and how much that raises its
      importance. The weight is policy — it is applied by code, never
      judged by the model. See functions/api/parse.js.
@@ -2320,7 +2411,7 @@ const tomb = (s, ...ids) => ({
 /* Bulk replacements (wipe, import) delete by omission — diff the id sets and
    tombstone whatever the replacement dropped, so the removal actually syncs
    instead of the old items merging straight back in. */
-const COLLECTIONS = ['habits', 'tasks', 'lists', 'blocks', 'goals', 'people', 'savedVideos', 'musicTracks'];
+const COLLECTIONS = ['habits', 'tasks', 'lists', 'blocks', 'goals', 'people', 'savedVideos', 'musicTracks', 'workoutLogs'];
 const tombMissing = (prev, next) => {
   const gone = [];
   for (const key of COLLECTIONS) {
@@ -2985,7 +3076,7 @@ function usePomodoro(state, setState) {
              toggle, so this can't fight a box someone already unticked,
              or a task someone reopened, for some other reason before the
              timer caught up. */
-          if (t.kind === 'habit') return tickHabit(withLog, dKey, t.id, atMs);
+          if (t.kind === 'habit') return routinePending(withLog, dKey, t.id) ? withLog : tickHabit(withLog, dKey, t.id, atMs);
           if (t.kind === 'task')  return completeTask(withLog, t.id, atMs);
           return withLog;
         });
@@ -4471,6 +4562,7 @@ function App() {
       goals: data?.goals || [],
       savedVideos: data?.savedVideos || [],
       musicTracks: data?.musicTracks || [],
+      workoutLogs: data?.workoutLogs || [],
       people: (data?.people || []).map(p => ({ aliases: [], weight: 3, ...p })),
       lists: (data?.lists || SEED().lists).map(l => ({ keywords: [], ...l })),
       habits: (data?.habits || SEED().habits).map(h => ({ reminder: null, icon: null, ...h })),
@@ -5863,7 +5955,11 @@ function AgendaTimeline({ state, setState, dow, dKey, sel }) {
   const anchorBlocks = useMemo(() => habitAnchorBlocksFrom(state.habits, salah.timings, salah.offsets).filter(a => !offAgenda(state, a, dKey)),
     [state.habits, salah.timings, salah.offsets, dKey, ...DISTRESS_DEPS(state)]);
 
-  const toggleRow = (b) => setState(s => toggleBlockDone(s, dKey, b));
+  const toggleRow = (b) => {
+    const hid = b.habitId || b.linkHabitId;
+    if (hid && routinePending(state, dKey, hid)) return openHabitRoutine(setState, hid);
+    setState(s => toggleBlockDone(s, dKey, b));
+  };
 
   const [nowMin, setNowMin] = useState(() => { const n = new Date(); return n.getHours()*60 + n.getMinutes(); });
   useEffect(() => {
@@ -6202,7 +6298,11 @@ function Timeline({ state, setState, dow, dKey, sel }) {
      checklist use, so a thing ticked in one place is ticked in all of
      them — see toggleBlockDone, and toggleHabitLog under it for why an
      un-tick has to be recorded rather than just absent. */
-  const toggleRow = (b) => setState(s => toggleBlockDone(s, dKey, b));
+  const toggleRow = (b) => {
+    const hid = b.habitId || b.linkHabitId;
+    if (hid && routinePending(state, dKey, hid)) return openHabitRoutine(setState, hid);
+    setState(s => toggleBlockDone(s, dKey, b));
+  };
   const [editing, setEditing] = useState(null);
   const [adding,  setAdding]  = useState(null);
   const salah = useDaySalah(state, setState, dKey);
@@ -7457,10 +7557,12 @@ function TaskEditModal({ t, state, setState, onClose }) {
    says which routine is due now and how far through it you are, which
    opens into its steps. When a habit has more than one routine that day
    (skincare, morning and evening) the others are a tap away. */
-function RoutineFor({ h, state, setState, dKey, color, defaultOpen = false }) {
+function RoutineFor({ h, state, setState, dKey, color, defaultOpen = false, open: openProp, onOpen }) {
   const list = routinesOn(h, parseKey(dKey).getDay());
   const cur  = currentRoutine(list, dKey);
-  const [open, setOpen]     = useState(defaultOpen);
+  const [openSelf, setOpenSelf] = useState(defaultOpen);
+  const open = openProp ?? openSelf;
+  const setOpen = onOpen || setOpenSelf;
   const [pick, setPick]     = useState(null);
   if (!cur) return null;
   const v = list.find(x => x.id === pick) || cur;
@@ -7495,23 +7597,9 @@ function RoutineFor({ h, state, setState, dKey, color, defaultOpen = false }) {
             </div>
           )}
           <ul className="space-y-0.5">
-            {v.steps.map(st => {
-              const on = !!log[stepLogId(h.id, st.id)];
-              return (
-                <li key={st.id}>
-                  <button type="button" data-testid="routine-step" aria-pressed={on}
-                    aria-label={`${on ? 'Untick' : 'Tick'} ${st.text}`}
-                    onClick={() => setState(s => toggleRoutineStep(s, dKey, h, st.id))}
-                    className="btn w-full flex items-start gap-2 text-left py-1 px-1 rounded hover:bg-ink-800/60">
-                    <span className="mt-0.5 w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
-                      style={on ? { background: color, borderColor: color } : { borderColor: 'var(--s4)' }}>
-                      {on && <I.check className="w-2.5 h-2.5" style={{ color: '#0a0a0b' }}/>}
-                    </span>
-                    <span className={`text-[13px] leading-snug ${on ? 'line-through text-bone-400' : 'text-bone-100'}`}>{st.text}</span>
-                  </button>
-                </li>
-              );
-            })}
+            {v.steps.map(st => (
+              <li key={st.id}><RoutineStep h={h} st={st} state={state} setState={setState} dKey={dKey} color={color}/></li>
+            ))}
           </ul>
         </div>
       )}
@@ -7519,9 +7607,147 @@ function RoutineFor({ h, state, setState, dKey, color, defaultOpen = false }) {
   );
 }
 
+/* One step of a routine. A plain step is a tick; a workout step (see
+   parseStep) is a row per set or round: reps and weight to log, or a
+   countdown to run, and the step ticks itself when every one is done. */
+function RoutineStep({ h, st, state, setState, dKey, color }) {
+  const { name, plan } = useMemo(() => parseStep(st.text), [st.text]);
+  const on = !!(state.logs?.[dKey] || {})[stepLogId(h.id, st.id)];
+  if (!plan) return (
+    <button type="button" data-testid="routine-step" aria-pressed={on}
+      aria-label={`${on ? 'Untick' : 'Tick'} ${st.text}`}
+      onClick={() => setState(s => toggleRoutineStep(s, dKey, h, st.id))}
+      className="btn w-full flex items-start gap-2 text-left py-1 px-1 rounded hover:bg-ink-800/60">
+      <span className="mt-0.5 w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
+        style={on ? { background: color, borderColor: color } : { borderColor: 'var(--s4)' }}>
+        {on && <I.check className="w-2.5 h-2.5" style={{ color: '#0a0a0b' }}/>}
+      </span>
+      <span className={`text-[13px] leading-snug ${on ? 'line-through text-bone-400' : 'text-bone-100'}`}>{st.text}</span>
+    </button>
+  );
+  const log  = (state.workoutLogs || []).find(w => w.id === workoutLogId(dKey, h.id, st.id));
+  const last = lastWorkout(state, h.id, st.id, dKey);
+  const done = Array.from({ length: plan.sets }, (_, i) => !!log?.sets?.[i]?.done).filter(Boolean).length;
+  const lastText = last && last.sets.filter(x => x.done).map(x =>
+    plan.kind === 'timed' ? (x.weight ? `${x.weight}${plan.unit}` : '✓') : `${x.weight ? `${x.weight}×` : ''}${x.reps ?? '–'}`).join(' · ');
+  return (
+    <div className="py-1.5 px-1" data-testid="workout-step" data-step={st.id} data-done={on ? '1' : '0'}>
+      <div className="flex items-baseline gap-2">
+        <span className={`text-[13px] font-medium leading-snug flex-1 min-w-0 ${on ? 'text-bone-400 line-through' : 'text-bone-100'}`}>{name}</span>
+        <span className="font-mono text-[10px] shrink-0" style={{ color: on ? color : undefined }} data-testid="workout-progress">
+          {done}/{plan.sets}
+        </span>
+      </div>
+      <div className="text-[11px] text-bone-400 leading-snug">
+        <span data-testid="workout-plan">{planSummary(plan)}</span>
+        {lastText && <span data-testid="workout-last"> · last {DAY_SHORT[parseKey(last.date).getDay()]}: {lastText}</span>}
+      </div>
+      <div className="mt-1 space-y-1">
+        {Array.from({ length: plan.sets }, (_, i) => (
+          <WorkoutSet key={i} i={i} name={name} plan={plan} saved={log?.sets?.[i]} prev={last?.sets?.[i]} color={color}
+            onSave={(patch) => setState(s => logWorkoutSet(s, dKey, h.id, st.id, i, patch, plan.sets))}/>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* One set or round: what you did, and the tick. Values are drafts until
+   the tick, which records them; a done set can still be corrected. */
+function WorkoutSet({ i, name, plan, saved, prev, color, onSave }) {
+  const weighted = plan.weight != null || prev?.weight != null || saved?.weight != null || plan.kind !== 'timed';
+  const [reps, setReps] = useState(() => String(saved?.reps ?? plan.reps ?? ''));
+  const [weight, setWeight] = useState(() => String(saved?.weight ?? plan.weight ?? prev?.weight ?? ''));
+  const done = !!saved?.done;
+  const repsRef = useRef(null), timeUsed = useRef(0);
+  const num = (v) => v.trim() === '' || isNaN(Number(v)) ? null : Number(v);
+  const values = () => ({ ...(plan.kind !== 'timed' ? { reps: num(reps) } : {}), ...(weighted ? { weight: num(weight) } : {}),
+    /* An AMRAP keeps how long it ran, when the clock was used. */
+    ...(plan.kind === 'amrap' && timeUsed.current ? { secs: timeUsed.current } : {}) });
+  /* Edits to a done set are kept as you leave the box. */
+  const commit = () => { if (done) onSave(values()); };
+  const label = plan.kind === 'timed' ? `Round ${i + 1}` : `Set ${i + 1}`;
+  const aria = `${name} ${label.toLowerCase()}`;
+  const clock = plan.kind === 'timed' || plan.kind === 'amrap';
+  const box = 'bg-ink-800 border border-ink-700 rounded px-1.5 py-0.5 text-xs text-bone-100 font-mono text-center';
+  return (
+    <div className="flex items-center gap-1.5" data-testid="workout-set" data-done={done ? '1' : '0'}>
+      <span className="text-[11px] text-bone-400 w-11 shrink-0">{label}</span>
+      {(plan.kind === 'timed' || plan.kind === 'amrap') && (
+        <RoundTimer secs={plan.secs} label={aria} color={color} onTime={(n) => { timeUsed.current = n; }}
+          onFinish={plan.kind === 'timed' ? (!done ? () => onSave({ done: true, ...values() }) : null)
+                                          : () => repsRef.current?.focus()}/>
+      )}
+      {plan.kind !== 'timed' && (
+        <input ref={repsRef} value={reps} onChange={e => setReps(e.target.value)} onBlur={commit} inputMode="numeric"
+          aria-label={`${aria} reps`} placeholder={plan.kind === 'amrap' ? 'max' : 'reps'} className={`${box} w-11 min-w-0`}/>
+      )}
+      {weighted && <>
+        {plan.kind !== 'timed' && <span className="text-[10px] text-bone-400">×</span>}
+        <input value={weight} onChange={e => setWeight(e.target.value)} onBlur={commit} inputMode="decimal"
+          aria-label={`${aria} weight`} placeholder={clock ? plan.unit : '–'} className={`${box} w-12 min-w-0`}/>
+        {/* With a clock in the row there's no room for the unit beside the box; it's in the box. */}
+        {!clock && <span className="text-[10px] text-bone-400">{plan.unit}</span>}
+      </>}
+      <button type="button" aria-pressed={done} aria-label={`${done ? 'Undo' : 'Done'}: ${aria}`}
+        onClick={() => onSave(done ? { done: false } : { done: true, ...values() })}
+        className="btn ml-auto w-6 h-6 rounded-full border flex items-center justify-center shrink-0"
+        style={done ? { background: color, borderColor: color, color: '#0a0a0b' } : { borderColor: 'var(--s4)', color: 'var(--s4)' }}>
+        <I.check className="w-3 h-3"/>
+      </button>
+    </div>
+  );
+}
+
+/* The clock on a timed round or an AMRAP set. With `secs` it counts down
+   and chimes at zero (a round, or an AMRAP's time cap); without, it is a
+   stopwatch, for an AMRAP with no cap. Runs against the clock, not a
+   counter, so a backgrounded tab loses no time. `onTime` hears the
+   seconds used, for the set's record. */
+function RoundTimer({ secs, label, color, onFinish, onTime }) {
+  const down = secs > 0;
+  const [run, setRun] = useState({ since: null, banked: 0 });
+  const [, tick] = useState(0);
+  const finished = useRef(false);
+  const used = Math.min(down ? secs : Infinity, run.banked + (run.since ? Math.floor((Date.now() - run.since) / 1000) : 0));
+  const shown = down ? secs - used : used;
+  useEffect(() => {
+    if (!run.since) return;
+    const id = setInterval(() => tick(n => n + 1), 250);
+    return () => clearInterval(id);
+  }, [run.since]);
+  useEffect(() => { onTime?.(used); }, [used]);
+  useEffect(() => {
+    if (down && run.since && used >= secs && !finished.current) {
+      finished.current = true;
+      setRun({ since: null, banked: secs });
+      ToneCue.play('done');
+      try { navigator.vibrate?.([200, 100, 200]); } catch {}
+      onFinish?.();
+    }
+  });
+  const toggle = () => {
+    ToneCue.unlock();
+    if (run.since) return setRun({ since: null, banked: used });
+    finished.current = false;
+    setRun({ since: Date.now(), banked: down && used >= secs ? 0 : used });
+  };
+  const state = run.since ? 'Pause' : used === 0 ? 'Start' : down && used >= secs ? 'Restart' : 'Resume';
+  return (
+    <button type="button" onClick={toggle} data-testid="round-timer" data-running={run.since ? '1' : '0'}
+      aria-label={`${state} ${down ? 'timer' : 'stopwatch'}: ${label}`}
+      className="btn px-2 py-0.5 rounded-full border text-xs font-mono flex items-center gap-1"
+      style={run.since ? { borderColor: color, color } : { borderColor: 'var(--s4)' }}>
+      {run.since ? CAFE_PAUSE : CAFE_PLAY}<span data-testid="round-timer-left">{fmtMMSS(shown)}</span>
+    </button>
+  );
+}
+
 /* Editing a habit's routines: a card per routine — what it's called,
    when it's for (part of the day and which days), and its steps, one per
    line, so a list copied out of your notes pastes straight in. */
+/* One step per line; bullets, numbers and checkboxes copied from notes go. */
+const stepLines = (text) => text.split('\n').map(x => x.replace(/^\s*(?:[-*•]|\d+[.)]\s|\[[ xX]?\])\s*/, '').trim()).filter(Boolean);
 const newRoutineId = () => `r-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const routineToDraft = (v) => ({ id: v.id, label: v.label || '', part: v.part || 'any', days: v.days || [],
   text: (v.steps || []).map(st => st.text).join('\n'), steps: v.steps || [] });
@@ -7529,9 +7755,14 @@ function routineFromDraft(d) {
   /* A step keeps its id while its text is unchanged, so editing one step
      doesn't untick the others you've done today. */
   const pool = [...d.steps];
-  const steps = d.text.split('\n').map(x => x.replace(/^\s*(?:[-*•]|\d+[.)]|\[[ xX]?\])\s*/, '').trim()).filter(Boolean)
+  const nameOf = (x) => parseStep(x).name.toLowerCase();
+  const steps = stepLines(d.text)
     .map((text, i) => {
-      const k = pool.findIndex(st => st.text === text);
+      /* Same text, or failing that the same exercise — "Bench press 4x8
+         @60kg" moved to 62.5kg is still the bench press, and keeps its
+         history for "last time". */
+      let k = pool.findIndex(st => st.text === text);
+      if (k < 0) k = pool.findIndex(st => nameOf(st.text) === nameOf(text));
       const id = k >= 0 ? pool.splice(k, 1)[0].id : `s-${Date.now().toString(36)}${i}${Math.random().toString(36).slice(2, 5)}`;
       return { id, text };
     });
@@ -7578,6 +7809,13 @@ function RoutineEditor({ drafts, setDrafts, habitDays }) {
           <textarea value={d.text} onChange={e => set(d.id, { text: e.target.value })} rows={Math.min(8, Math.max(3, d.text.split('\n').length + 1))}
             aria-label={`Routine ${i + 1} steps`} placeholder={'One step per line — paste it from your notes\nCleanser\nVitamin C serum\nSPF 50'}
             className="mt-2 w-full bg-ink-800 border border-ink-700 rounded-lg px-2.5 py-2 text-sm text-bone-100 leading-relaxed"/>
+          {stepLines(d.text).some(x => parseStep(x).plan) && (
+            <ul className="mt-1.5 space-y-0.5 text-[11px] text-bone-400" data-testid="routine-preview">
+              {stepLines(d.text).map((x, k) => { const { name, plan } = parseStep(x); return plan && (
+                <li key={k}><span className="text-bone-300">{name}</span> — {planSummary(plan)}</li>
+              ); })}
+            </ul>
+          )}
         </div>
       ))}
       <button type="button" onClick={add} data-testid="routine-add"
@@ -7585,6 +7823,10 @@ function RoutineEditor({ drafts, setDrafts, habitDays }) {
       {drafts.length > 0 && (
         <div className="text-[11px] text-bone-400 leading-snug">
           Different routine on different days or times? Add one for each. The habit shows the one due now.
+          For workouts, write it as you would in your notes: <span className="font-mono">Squat 5x5 @100kg</span>,{' '}
+          <span className="font-mono">Plank 3 x 1min</span>, <span className="font-mono">Pull-ups AMRAP x3</span>,{' '}
+          <span className="font-mono">AMRAP 10 min: burpees</span>, <span className="font-mono">Burpees AMRAP 3 x 5min</span>.
+          An AMRAP with no time gets a stopwatch.
         </div>
       )}
     </div>
@@ -8276,6 +8518,9 @@ function HabitRow({ h, state, setState, sel, on, offDay, focus, onToggle, onEdit
   const selKey = fmtKey(sel);
   const rowRef = useRef(null);
   useEffect(() => { if (focus) rowRef.current?.scrollIntoView({ block: 'center' }); }, [focus]);
+  const [routineOpen, setRoutineOpen] = useState(!!focus);
+  /* Unfinished routine: the tick opens it instead — finishing it is the tick. */
+  const pending = !offDay && routinePending(state, selKey, h.id);
 
   const days   = useMemo(() => habitWindow(state, h, sel, HABIT_WINDOW_DAYS), [state.logs, h.id, h.days, selKey]);
   const run    = useMemo(() => habitStreakRun(state, h, sel), [state.logs, h.id, h.days, selKey, state.admin?.holidays, state.admin?.distress, state.admin?.essentials]);
@@ -8371,8 +8616,9 @@ function HabitRow({ h, state, setState, sel, on, offDay, focus, onToggle, onEdit
       )}
 
       {!offDay && !reordering && (
-        <button onClick={onToggle} data-testid="habit-row-tick" aria-pressed={on}
-          aria-label={`${on ? 'Untick' : 'Tick'} ${h.name}`}
+        <button onClick={pending ? () => setRoutineOpen(true) : onToggle} data-testid="habit-row-tick" aria-pressed={on}
+          aria-label={pending ? `Finish the ${h.name} routine to tick it` : `${on ? 'Untick' : 'Tick'} ${h.name}`}
+          title={pending ? 'Finish the routine to tick this' : undefined}
           className="btn w-9 h-9 rounded-full border-2 flex items-center justify-center shrink-0"
           style={on ? { background: p.color, borderColor: p.color, color: '#0a0a0b' }
                     : { borderColor: 'var(--s4)', color: 'var(--s4)' }}>
@@ -8381,7 +8627,7 @@ function HabitRow({ h, state, setState, sel, on, offDay, focus, onToggle, onEdit
       )}
       </div>
       {setState && !offDay && !reordering && (
-        <div className="pl-14"><RoutineFor h={h} state={state} setState={setState} dKey={selKey} color={p.color} defaultOpen={!!focus}/></div>
+        <div className="pl-14"><RoutineFor h={h} state={state} setState={setState} dKey={selKey} color={p.color} open={routineOpen} onOpen={setRoutineOpen}/></div>
       )}
     </div>
   );
