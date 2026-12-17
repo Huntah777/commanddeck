@@ -79,6 +79,32 @@ test.describe('the routine due now', () => {
   });
 });
 
+test.describe('the round habit buttons on Today', () => {
+  test('a habit with a routine today opens it on the Habits tab instead of ticking', async ({ page }) => {
+    await boot(page, { at: `${WED}T19:30:00`, day: WED, view: 'today' });
+    await page.getByRole('button', { name: 'Open Skincare routine' }).click();
+
+    const r = routine(page, 'h-skin');
+    await expect(r.getByTestId('routine-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await expect(r.getByRole('button', { name: 'Tick Retinol' })).toBeInViewport();
+    expect((await stored(page)).logs?.[WED]?.['h-skin']).toBeFalsy();               // nothing ticked on the way
+    await expect(routine(page, 'h-gym').getByTestId('routine-toggle')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('a habit without one still ticks in place', async ({ page }) => {
+    await boot(page, { at: `${WED}T19:30:00`, day: WED, view: 'today' });
+    await page.getByRole('button', { name: 'Tick Walk' }).click();
+    await expect(page.getByTestId('habit-chip').filter({ hasText: 'Walk' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('habit-chips')).toBeVisible();                     // still on Today
+  });
+
+  test('a day with no routine for the habit ticks it in place too', async ({ page }) => {
+    await boot(page, { at: '2026-12-19T19:30:00', day: '2026-12-19', view: 'today',
+      state: STATE('2026-12-19', { habits: [{ ...SKIN, routine: [SKIN.routine[1]] }] }) });   // Retinol night: Mon/Wed/Fri
+    await expect(page.getByRole('button', { name: 'Tick Skincare' })).toBeVisible();
+  });
+});
+
 test.describe('doing a routine', () => {
   test('steps tick into the day log, and the last of the day\'s steps ticks the habit', async ({ page }) => {
     await boot(page, { at: `${WED}T08:00:00`, day: WED });

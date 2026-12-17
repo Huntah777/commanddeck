@@ -1761,6 +1761,9 @@ function currentRoutine(list, dKey, now = new Date()) {
       || list.find(v => (ROUTINE_PART_ORDER[v.part] ?? 1) > at)
       || list[list.length - 1];
 }
+/* The habit Today's chip sent you to, for the Habits tab to open on. Read
+   once, by the Habits tab as it mounts. */
+let habitToOpen = null;
 const routineDone = (log, h, v) => v.steps.filter(st => log?.[stepLogId(h.id, st.id)]).length;
 function toggleRoutineStep(s, dKey, h, stepId) {
   const id = stepLogId(h.id, stepId);
@@ -5680,7 +5683,8 @@ function TodayView({ state, setState, pomo, setView }) {
             and month the grid itself already is the date picker. */}
         {!wide && <WeekStrip state={state} sel={sel} setDate={setDate}/>}
         {scope === 'agenda' && <>
-          <HabitChips habits={habitsToday} log={log} toggle={toggleHabit} state={state}/>
+          <HabitChips habits={habitsToday} log={log} toggle={toggleHabit} state={state} dow={dow}
+            onOpenRoutine={setView ? (id) => { habitToOpen = id; setView('habits'); } : null}/>
           <AgendaTimeline state={state} setState={setState} dow={dow} dKey={dKey} sel={sel}/>
         </>}
         {scope === 'day'   && <Timeline state={state} setState={setState} dow={dow} dKey={dKey} sel={sel}/>}
@@ -5819,7 +5823,7 @@ function WeekStrip({ state, sel, setDate }) {
    Habits tab and the timeline block, so a habit ticked here is ticked
    everywhere.
 ------------------------------------------------------------------- */
-function HabitChips({ habits, log, toggle, state }) {
+function HabitChips({ habits, log, toggle, state, dow, onOpenRoutine }) {
   if (!habits.length) return null;
   const sorted = [...habits].sort((a, b) => (log[a.id] ? 1 : 0) - (log[b.id] ? 1 : 0));
   return (
@@ -5827,12 +5831,15 @@ function HabitChips({ habits, log, toggle, state }) {
       {sorted.map(h => {
         const p  = pillarByIdFromState(h.pillar, state);
         const on = !!log[h.id];
+        /* A habit with a routine today opens it on the Habits tab: its
+           steps are the thing to tick, and the last of them ticks it. */
+        const routine = onOpenRoutine && routinesOn(h, dow).length > 0;
         return (
-          <button key={h.id} onClick={() => toggle(h.id)}
-            data-testid="habit-chip" aria-pressed={on}
-            aria-label={`${on ? 'Untick' : 'Tick'} ${h.name}`}
+          <button key={h.id} onClick={() => routine ? onOpenRoutine(h.id) : toggle(h.id)}
+            data-testid="habit-chip" aria-pressed={on} data-routine={routine ? '1' : undefined}
+            aria-label={routine ? `Open ${h.name} routine` : `${on ? 'Untick' : 'Tick'} ${h.name}`}
             className="btn shrink-0 flex flex-col items-center gap-1.5" style={{ width: 72 }}>
-            <span className="w-12 h-12 rounded-full flex items-center justify-center border-2 transition-all"
+            <span className="relative w-12 h-12 rounded-full flex items-center justify-center border-2 transition-all"
               style={on
                 ? { background: p.color, borderColor: p.color }
                 : { background: `${p.color}14`, borderColor: `${p.color}55` }}>
@@ -5841,6 +5848,12 @@ function HabitChips({ habits, log, toggle, state }) {
                 : h.icon
                   ? <span className="text-xl leading-none">{h.icon}</span>
                   : <I.flame className="w-5 h-5" style={{ color: p.color }}/>}
+              {routine && !on && (
+                <span aria-hidden="true" className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center border"
+                  style={{ background: 'var(--s12)', borderColor: `${p.color}88`, color: p.color }}>
+                  <I.list className="w-3 h-3"/>
+                </span>
+              )}
             </span>
             {/* Two lines, then ellipsis — "Sunnah Rawatib" should not
                 become "Sunnah…" for want of one more line. */}
@@ -8087,6 +8100,7 @@ function HabitTraction({ state, sel, pillarFilter }) {
 }
 
 function HabitsView({ state, setState }) {
+  const [focusId] = useState(() => { const id = habitToOpen; habitToOpen = null; return id; });
   const [adding, setAdding]       = useState(false);
   const [editing, setEditing]     = useState(null);
   const [pillar, setPillar]       = useState('all');
@@ -8218,7 +8232,7 @@ function HabitsView({ state, setState }) {
                       ? `Nothing scheduled for ${DAY_NAMES[dow]}.`
                       : 'No habits here yet — add your first.'}/>
                   : due.map(h => (
-                      <HabitRow key={h.id} h={h} state={state} setState={setState} sel={sel} on={!!log[h.id]}
+                      <HabitRow key={h.id} h={h} state={state} setState={setState} sel={sel} on={!!log[h.id]} focus={focusId === h.id}
                         onToggle={()=>toggle(h.id)} onEdit={()=>setEditing(h)}
                         onTogglePrayer={p => toggle(fardSalahId(p))}/>
                     ))}
@@ -8232,7 +8246,7 @@ function HabitsView({ state, setState }) {
                   <div className="font-mono text-[10px] tracking-widest text-bone-400 mb-2">RESTING · NOT COUNTED TODAY</div>
                   <div className="space-y-2">
                     {resting.map(h => (
-                      <HabitRow key={h.id} h={h} state={state} setState={setState} sel={sel} on={!!log[h.id]}
+                      <HabitRow key={h.id} h={h} state={state} setState={setState} sel={sel} on={!!log[h.id]} focus={focusId === h.id}
                         onToggle={()=>toggle(h.id)} onEdit={()=>setEditing(h)}
                         onTogglePrayer={p => toggle(fardSalahId(p))}/>
                     ))}
@@ -8282,11 +8296,13 @@ function HabitsView({ state, setState }) {
    stays findable and editable, but loses the tick: every completion
    figure in the app counts scheduled days only, so a tick there would
    be a control that changes nothing you can see. */
-function HabitRow({ h, state, setState, sel, on, offDay, onToggle, onEdit, onTogglePrayer,
+function HabitRow({ h, state, setState, sel, on, offDay, focus, onToggle, onEdit, onTogglePrayer,
                     reordering, isDragging, isDragOver, onDragStart, onDragOver, onDrop }) {
   const p    = pillarByIdFromState(h.pillar, state);
   const slot = slotForHabit(state, h.id);
   const selKey = fmtKey(sel);
+  const rowRef = useRef(null);
+  useEffect(() => { if (focus) rowRef.current?.scrollIntoView({ block: 'center' }); }, [focus]);
 
   const days   = useMemo(() => habitWindow(state, h, sel, HABIT_WINDOW_DAYS), [state.logs, h.id, h.days, selKey]);
   const run    = useMemo(() => habitStreakRun(state, h, sel), [state.logs, h.id, h.days, selKey, state.admin?.holidays, state.admin?.distress, state.admin?.essentials]);
@@ -8300,7 +8316,7 @@ function HabitRow({ h, state, setState, sel, on, offDay, onToggle, onEdit, onTog
     : WEEK_DOWS.filter(d => h.days.includes(d)).map(d => DAY_SHORT[d].toUpperCase()).join(' · ');
 
   return (
-    <div data-testid="habit-row" data-habit={h.id} data-done={on ? '1' : '0'}
+    <div data-testid="habit-row" data-habit={h.id} data-done={on ? '1' : '0'} ref={rowRef}
       className={`card-soft p-3 transition-opacity ${offDay && !reordering ? 'opacity-55' : ''} ${isDragging ? 'opacity-40' : ''} ${reordering ? 'cursor-grab' : ''}`}
       draggable={reordering}
       onDragStart={reordering ? onDragStart : undefined}
@@ -8392,7 +8408,7 @@ function HabitRow({ h, state, setState, sel, on, offDay, onToggle, onEdit, onTog
       )}
       </div>
       {setState && !offDay && !reordering && (
-        <div className="pl-14"><RoutineFor h={h} state={state} setState={setState} dKey={selKey} color={p.color}/></div>
+        <div className="pl-14"><RoutineFor h={h} state={state} setState={setState} dKey={selKey} color={p.color} defaultOpen={!!focus}/></div>
       )}
     </div>
   );
