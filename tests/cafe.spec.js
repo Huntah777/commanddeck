@@ -120,13 +120,13 @@ test.describe('Study Café', () => {
     expect(synced.admin.displayName).toBe('Abdul-Malik');
   });
 
-  test("Today's chalkboard lists what is due, and ticking one off completes it", async ({ page }) => {
+  test("Today's Up next lists what is due, and ticking one off completes it", async ({ page }) => {
     await boot(page);
-    const board = page.getByTestId('cafe-board');
+    const board = page.getByTestId('up-next');
     await expect(board).toContainText('Send the report');
     await expect(board).toContainText('Renew insurance');
-    await expect(board).toContainText('Overdue');
-    await board.getByRole('button', { name: 'Mark "Renew insurance" done' }).click();
+    await expect(board).toContainText('OVERDUE · 1');
+    await board.getByTestId('task-row').filter({ hasText: 'Renew insurance' }).getByRole('button', { name: 'toggle' }).click();
     await expect(board).not.toContainText('Renew insurance');
     const t = await page.evaluate(() => JSON.parse(localStorage.getItem('madinah_v1')).tasks.find(x => x.id === 't-late'));
     expect(t.done).toBe(true);

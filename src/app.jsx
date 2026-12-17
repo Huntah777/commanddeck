@@ -4962,11 +4962,10 @@ function App() {
 }
 
 /* ------------------------------------------------------------------
-   QUICK CAPTURE  ─ the + button, on phones and tablets
+   QUICK CAPTURE  ─ the + button, on every screen
    ------------------------------------------------------------------
-   On a narrow screen the Today page stacks the calendar above the tasks,
-   so the capture box was a long scroll away. This puts it one tap from
-   anywhere: a sheet with the same capture box (smart filing included)
+   Today has no capture box of its own; this is how a task goes in, one
+   tap from anywhere: a sheet with the same capture box (smart filing included)
    and the date/list picker. It stays open after Add, for filing several
    in a row, and counts what went in. It opens at the TOP of the screen:
    the iOS keyboard comes up over the bottom half, and covered a bottom
@@ -4990,7 +4989,7 @@ function QuickCaptureFab({ state, setState, raised }) {
         style={{ position: 'fixed', top: 0, left: 0, width: 1, height: 1, opacity: 0, fontSize: 16, pointerEvents: 'none' }}/>
       {!open && (
         <button onClick={openSheet} aria-label="Add a task" data-testid="quick-capture-fab"
-          className="lg:hidden btn-primary fixed z-40 rounded-full flex items-center justify-center shadow-lg"
+          className="btn-primary fixed z-40 rounded-full flex items-center justify-center shadow-lg"
           style={{ width: 56, height: 56, padding: 0, right: 'calc(16px + env(safe-area-inset-right, 0px))',
                    bottom: `calc(${raised ? 52 : 20}px + env(safe-area-inset-bottom, 0px))` }}>
           <I.plus className="w-6 h-6"/>
@@ -5515,87 +5514,76 @@ const fmtFocus = (mins) => mins >= 60 ? `${Math.floor(mins / 60)}h${mins % 60 ? 
 const CAFE_PLAY  = <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="currentColor" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>;
 const CAFE_PAUSE = <svg viewBox="0 0 24 24" width="1.05em" height="1.05em" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.6"/><rect x="14" y="4.5" width="4" height="15" rx="1.6"/></svg>;
 
-function CafeTodayTop({ state, setState, pomo, setView }) {
-  const today = todayKey(), now = new Date(), dow = now.getDay();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
-  const due = state.tasks.filter(t => !t.done && t.due && t.due <= today)
-    .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0));
-  const focused = (state.pomodoroLogs || []).filter(l => l.date === today).reduce((a, l) => a + (Number(l.mins) || 0), 0);
+/* What's left today, in one card: the next few things on the calendar,
+   then the tasks — overdue, then today's. It replaced both the café's
+   chalkboard and Today's separate Tasks column; tasks are added with the
+   + button. */
+function UpNext({ state, setState, setView, dKey, tasks, overdue }) {
+  const sel = parseKey(dKey), dow = sel.getDay();
+  const isToday = dKey === todayKey();
+  const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
   /* What is still to come today — a block that has finished is history. */
-  const blocks = resolveBlocks(state).filter(b => blockOnDay(b, today, dow) && !offAgenda(state, b, today) && b.end > nowMin && !b.done)
-    .sort((a, b) => a.start - b.start).slice(0, 4);
+  const blocks = isToday
+    ? resolveBlocks(state).filter(b => blockOnDay(b, dKey, dow) && !offAgenda(state, b, dKey) && b.end > nowMin && !b.done)
+        .sort((a, b) => a.start - b.start).slice(0, 3)
+    : [];
+  const label = 'text-[10px] font-mono tracking-widest mb-1.5';
   return (
-    <div className="cafe-wrap col-span-12">
-      <div className="cafe-top" data-testid="cafe-today">
-        <div className="cafe-board" data-testid="cafe-board">
-          <div className="flex items-baseline justify-between gap-2 mb-1.5">
-            <div className="font-display text-lg font-semibold">Up next</div>
-            <div className="text-[10px] tracking-[.14em] uppercase opacity-60">Today's menu</div>
-          </div>
-          {!blocks.length && !due.length && (
-            <div className="text-[13px] opacity-75 py-2 flex items-center gap-1.5">All clear — enjoy your coffee {CAFE_CUP}</div>
-          )}
-          {blocks.length > 0 && <>
-            {due.length > 0 && <div className="cafe-board-sub !mt-1 !pt-0 !border-0">On the calendar</div>}
-            {blocks.map(b => (
-              <div key={`${b.id}-${b.start}`} className="cafe-board-row" style={{ cursor: 'default' }}>
-                <span className="w-1.5 h-1.5 rounded-full shrink-0 self-center" style={{ background: pillarByIdFromState(b.pillar, state)?.color || '#f3cf7a' }}/>
-                <span className="cafe-board-title">{b.title}</span>
-                <span className="cafe-board-leader"/>
-                <span className="shrink-0 text-xs font-mono" style={{ color: b.start <= nowMin ? '#9fd08e' : '#f3cf7a' }}>
-                  {b.start <= nowMin ? 'Now' : toHM(b.start)}
-                </span>
-              </div>
-            ))}
-          </>}
-          {due.length > 0 && <>
-            {blocks.length > 0 && <div className="cafe-board-sub">To do</div>}
-            {due.slice(0, 5).map(t => (
-              <div key={t.id} className="cafe-board-row" onClick={() => setView('tasks')} title="Open tasks">
-                <button type="button" className="cafe-chalk-tick" aria-label={`Mark "${t.title}" done`}
-                  onClick={e => { e.stopPropagation(); setState(s => completeTask(s, t.id)); }}/>
-                <span className="cafe-board-title">{t.title}</span>
-                <span className="cafe-board-leader"/>
-                <span className="shrink-0 text-xs" style={{ color: t.due < today ? '#f4a28c' : 'rgba(243,239,230,.8)' }}>
-                  {t.due < today ? 'Overdue' : 'Today'}
-                </span>
-              </div>
-            ))}
-            {due.length > 5 && <div className="text-[11px] opacity-60 pt-1">+{due.length - 5} more</div>}
-          </>}
-          <div className="flex gap-4 mt-2.5">
-            <button type="button" className="cafe-chalk-link" onClick={() => setView('tasks')}>All tasks →</button>
-            <button type="button" className="cafe-chalk-link" onClick={() => setView('habits')}>Habits →</button>
-          </div>
-        </div>
-
-        <CafeTimerCard pomo={pomo} focused={focused} setView={setView}/>
+    <section className="card p-4 sm:p-5" data-testid="up-next">
+      <div className="flex items-baseline justify-between gap-2 mb-3">
+        <h2 className="font-display text-xl sm:text-2xl text-bone-100 leading-tight">
+          {isToday ? 'Up next' : `${DAY_NAMES[dow]} ${sel.getDate()} ${MONTHS[sel.getMonth()]}`}
+        </h2>
+        <button type="button" onClick={() => setView('tasks')} className="btn text-xs text-bone-400 hover:text-bone-100 shrink-0">All tasks →</button>
       </div>
-    </div>
+      {blocks.length > 0 && (
+        <div className="mb-4 space-y-1.5" data-testid="up-next-blocks">
+          {blocks.map(b => (
+            <div key={`${b.id}-${b.start}`} className="flex items-center gap-2.5 text-sm">
+              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: pillarByIdFromState(b.pillar, state)?.color || '#d4a373' }}/>
+              <span className="flex-1 min-w-0 truncate text-bone-100">{b.title}</span>
+              <span className={`shrink-0 text-xs font-mono ${b.start <= nowMin ? 'text-deen' : 'text-bone-400'}`}>
+                {b.start <= nowMin ? 'Now' : toHM(b.start)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {overdue.length > 0 && (
+        <div className="mb-3">
+          <div className={`${label} text-combat`}>OVERDUE · {overdue.length}</div>
+          {overdue.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} compact dayKey={dKey}/>)}
+        </div>
+      )}
+      <div className={`${label} text-bone-400`}>{isToday ? 'TODAY' : 'THIS DAY'} · {tasks.length}</div>
+      {tasks.length === 0
+        ? <div className="text-sm text-bone-400 italic py-1">Inbox zero. Add the next move.</div>
+        : tasks.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} dayKey={dKey}/>)}
+    </section>
   );
 }
 
-/* The Pomodoro, as a card on Today. Drives the same engine as the Focus
+/* The Pomodoro, as one row on Today. Drives the same engine as the Focus
    tab — starting it here is starting it there. */
-function CafeTimerCard({ pomo, focused, setView }) {
+function FocusStrip({ state, pomo, setView }) {
   const { session, cfg, start, pause } = pomo;
   const { secsLeft } = useCountdown(session, cfg);
   const phase = PHASES[session.phase];
+  const today = todayKey();
+  const focused = (state.pomodoroLogs || []).filter(l => l.date === today).reduce((a, l) => a + (Number(l.mins) || 0), 0);
   return (
-    <div className="card p-4 flex flex-col gap-2.5" data-testid="cafe-timer">
-      <div className="flex items-center gap-2">
-        <I.timer className="w-4 h-4 text-strategy"/>
-        <div className="font-display text-[17px] font-semibold text-bone-100">Focus timer</div>
+    <div className="card px-4 py-3 flex items-center gap-3 flex-wrap" data-testid="cafe-timer">
+      <I.timer className="w-4 h-4 text-strategy shrink-0"/>
+      <div className="min-w-0 flex-1">
+        <div className="font-display text-[16px] font-semibold text-bone-100 leading-tight">Focus timer</div>
+        <div className="text-xs text-bone-400 truncate">
+          {targetLabel(session.target) || (focused ? `${fmtFocus(focused)} focused today` : 'No focus time yet today')}
+        </div>
       </div>
-      <div className="text-xs text-bone-400 -mt-1.5">{focused ? `${fmtFocus(focused)} focused today` : 'No focus time yet today'}</div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="font-mono text-[34px] font-semibold leading-none text-bone-100">{fmtClock(secsLeft)}</span>
-        <span className="text-[10.5px] font-bold tracking-[.07em] uppercase text-bone-400">{phase.label}</span>
-      </div>
-      {targetLabel(session.target) && <div className="text-xs text-bone-300 truncate">{targetLabel(session.target)}</div>}
-      <div className="flex gap-2 mt-auto">
+      <span className="font-mono text-2xl font-semibold leading-none text-bone-100">{fmtClock(secsLeft)}</span>
+      <div className="flex gap-2">
         <button type="button" onClick={session.running ? pause : start}
-          className="btn-primary text-sm flex-1 flex items-center justify-center gap-2">
+          className="btn-primary text-sm flex items-center justify-center gap-2">
           {session.running ? <>{CAFE_PAUSE} Pause</> : <>{CAFE_PLAY} Start {Math.round(effectiveMins(cfg, session))}m {phase.id === 'work' ? 'focus' : 'break'}</>}
         </button>
         <button type="button" onClick={() => setView('focus')} className="btn-ghost text-sm">Open</button>
@@ -5605,7 +5593,6 @@ function CafeTimerCard({ pomo, focused, setView }) {
 }
 
 function TodayView({ state, setState, pomo, setView }) {
-  const cafe = React.useContext(CafeCtx);
   const sel = parseKey(state.ui.selectedDate);
   const dow = sel.getDay();
   const dKey = state.ui.selectedDate;
@@ -5646,10 +5633,11 @@ function TodayView({ state, setState, pomo, setView }) {
   const wide = scope === 'week' || scope === 'month';
 
   return (
-    <div className="grid grid-cols-12 gap-4 lg:gap-6 pt-6 fadeUp">
-      {cafe && pomo && <CafeTodayTop state={state} setState={setState} pomo={pomo} setView={setView}/>}
+    <div className={`pt-6 fadeUp space-y-4 ${wide ? '' : 'max-w-3xl mx-auto'}`}>
+      <UpNext state={state} setState={setState} setView={setView} dKey={dKey} tasks={tasksToday} overdue={overdue}/>
+      {pomo && <FocusStrip state={state} pomo={pomo} setView={setView}/>}
       {/* Calendar — day, week or month */}
-      <section className={wide ? 'col-span-12' : 'col-span-12 lg:col-span-8'}>
+      <section className="pt-2">
         <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
           <SectionHeading title="Schedule" className=""/>
           <div className="flex items-center gap-2 flex-wrap">
@@ -5692,21 +5680,6 @@ function TodayView({ state, setState, pomo, setView }) {
         {scope === 'month' && <MonthCalendar state={state} sel={sel} onOpenDay={openDay}/>}
       </section>
 
-      {/* Tasks */}
-      <section className={wide ? 'col-span-12' : 'col-span-12 lg:col-span-4'}>
-        <SectionHeading title="Tasks"/>
-        <QuickAddTask state={state} setState={setState} defaultDate={dKey}/>
-        {overdue.length > 0 && (
-          <div className="mb-3">
-            <div className="text-[10px] font-mono tracking-widest text-combat mb-1.5">OVERDUE · {overdue.length}</div>
-            {overdue.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} compact dayKey={dKey}/>) }
-          </div>
-        )}
-        <div className="text-[10px] font-mono tracking-widest text-bone-400 mb-1.5">TODAY · {tasksToday.length}</div>
-        {tasksToday.length === 0
-          ? <EmptyHint text="Inbox zero. Add the next move."/>
-          : tasksToday.map(t => <TaskRow key={t.id} t={t} state={state} setState={setState} dayKey={dKey}/>)}
-      </section>
 
     </div>
   );

@@ -157,18 +157,14 @@ test.describe('natural-language capture', () => {
       .toMatchObject({ title: 'dave needs the deck by friday', quadrant: 'plan', personId: null });
   });
 
-  test('Today is pure capture — one text box, no pickers', async ({ page }) => {
-    // Capturing on the fly should not ask you to file. Today and the
-    // Matrix stay a single box; the parser does the filing.
+  test('Today has no capture box of its own — the + button is the way in', async ({ page }) => {
     mockParse(page, FILED);
     await seed(page, { ui: { view: 'today' } });
     await page.goto('/');
     await boot(page);
 
-    const box = page.getByPlaceholder('Capture a task…').first();
-    await box.click();
-    await box.fill('dave needs the deck by friday');
-    await expect(page.getByTestId('capture-picker')).toHaveCount(0);
+    await expect(page.getByPlaceholder('Capture a task…')).toHaveCount(0);
+    await expect(page.getByTestId('quick-capture-fab')).toBeVisible();
   });
 
   test('Tasks offers a date and list picker for deliberate filing', async ({ page }) => {

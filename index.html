@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json" />
 <meta name="theme-color" content="#0a0a0b" />
 <meta name="format-detection" content="telephone=no" />
-<script src="/boot.js?v=8942fa720e"></script>
+<script src="/boot.js?v=25749aa3a9"></script>
 
 <!-- iOS home screen -->
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -696,29 +696,12 @@
   .cafe-cup .steam.s3 { animation-delay: 1.4s; }
   @keyframes cafeSteam { 0% { opacity: 0; transform: translateY(2px); } 40% { opacity: .9; } 100% { opacity: 0; transform: translateY(-3px); } }
 
-  /* Today's top row: Up next · timer. Container queries rather than
-     breakpoints, so it reflows to the width it actually has. Grid items may
-     shrink — one long no-wrap line on the board would otherwise push the
-     row past a phone's edge. */
   .cafe-wrap { container-type: inline-size; }
-  .cafe-top > *, .cafe-stats > *, .cafe-stats-row > * { min-width: 0; }
-  .cafe-top { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr) minmax(250px,290px); }
-  @container (max-width: 600px) { .cafe-top { grid-template-columns: minmax(0,1fr); } }
+  .cafe-stats-row > * { min-width: 0; }
   .cafe-stats-row { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0,1fr)); }
   @container (max-width: 600px) { .cafe-stats-row { grid-template-columns: repeat(2, minmax(0,1fr)); } }
   .cafe-stat { padding: 12px 16px; display: flex; flex-direction: column; gap: 2px; overflow-wrap: break-word; }
 
-  /* The chalkboard: "Up next", in a wooden frame. */
-  .cafe-board { position: relative; border-radius: 14px; padding: 16px 20px 14px; color: #f3efe6; background: radial-gradient(ellipse at 25% 0%, rgba(255,255,255,.08), transparent 60%), linear-gradient(160deg, #2f3b34, #222a25); border: 7px solid #6b4a2e; box-shadow: 0 14px 30px -14px rgba(0,0,0,.7), inset 0 0 0 1px rgba(255,255,255,.06); }
-  .cafe-board-row { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 13px; }
-  .cafe-board-row:hover .cafe-board-title { text-decoration: underline; text-underline-offset: 3px; }
-  .cafe-board-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cafe-board-leader { flex: 1; min-width: 16px; border-bottom: 1.5px dotted rgba(243,239,230,.32); transform: translateY(-4px); }
-  .cafe-board-sub { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; opacity: .6; margin: 10px 0 2px; padding-top: 8px; border-top: 1px dashed rgba(243,239,230,.22); }
-  .cafe-chalk-link { background: none; border: none; color: rgba(243,239,230,.75); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
-  .cafe-chalk-link:hover { color: #f3efe6; text-decoration: underline; text-underline-offset: 3px; }
-  .cafe-chalk-tick { width: 15px; height: 15px; border-radius: 99px; border: 1.6px solid rgba(243,239,230,.6); background: none; cursor: pointer; flex-shrink: 0; align-self: center; padding: 0; transition: background 120ms var(--ease), border-color 120ms var(--ease); }
-  .cafe-chalk-tick:hover { border-color: #f3efe6; background: rgba(243,239,230,.18); }
 
   /* Library cards: a coloured book spine down the left, a date stamp. */
   .cafe-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; border-radius: var(--r-xl) 0 0 var(--r-xl); }
@@ -757,7 +740,7 @@
   }
 </style>
 <!-- Tailwind, compiled at build time (tailwind.config.cjs); after the page's own styles, where the old in-browser build put it. -->
-<link rel="stylesheet" href="/app.css?v=8942fa720e" />
+<link rel="stylesheet" href="/app.css?v=25749aa3a9" />
 </head>
 
 <body class="bg-tess min-h-screen">
@@ -768,7 +751,7 @@
 <script src="/vendor/react.min.js"></script>
 <script src="/vendor/react-dom.min.js"></script>
 
-<script src="/app.js?v=8942fa720e"></script>
+<script src="/app.js?v=25749aa3a9"></script>
 
 </body>
 </html>

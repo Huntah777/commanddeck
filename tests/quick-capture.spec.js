@@ -1,9 +1,8 @@
 import { test, expect } from './fixtures.js';
 
-/* The + button: capture a task from anywhere on a phone, without
-   scrolling down to the Tasks section (on a narrow screen it sits below
-   the whole calendar). It opens a sheet with the same capture box, ready
-   to type into, and stays open for adding several. */
+/* The + button: capture a task from anywhere — it is the only capture box
+   Today has. It opens a sheet with the capture box, ready to type into,
+   and stays open for adding several. */
 
 const PHONE = { width: 390, height: 844 };
 
@@ -30,11 +29,9 @@ const input = (page) => sheet(page).getByPlaceholder(/Capture a task/);
 const saved = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('madinah_v1')).tasks);
 
 test.describe('quick capture on a phone', () => {
-  test('the Today capture box is a scroll away; the + button is not', async ({ page }) => {
+  test('Today has no capture box of its own; the + button is in reach', async ({ page }) => {
     await boot(page);
-    const inline = page.getByPlaceholder(/Capture a task/).first();
-    const box = await inline.boundingBox();
-    expect(box.y).toBeGreaterThan(PHONE.height);          // below the fold
+    await expect(page.getByPlaceholder(/Capture a task/)).toHaveCount(0);
     await expect(fab(page)).toBeInViewport();
   });
 
@@ -106,8 +103,10 @@ test.describe('quick capture on a phone', () => {
     await expect(fab(page)).toHaveCount(0);
   });
 
-  test('not on a desktop, where the capture box is already in view', async ({ page }) => {
+  test('on a desktop too', async ({ page }) => {
     await boot(page, { viewport: { width: 1280, height: 900 } });
-    await expect(fab(page)).toBeHidden();
+    await expect(fab(page)).toBeInViewport();
+    await fab(page).click();
+    await expect(input(page)).toBeFocused();
   });
 });
