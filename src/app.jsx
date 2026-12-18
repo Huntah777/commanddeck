@@ -5059,10 +5059,6 @@ function App() {
         {state.ui.view === 'goals'  && <GoalsView state={state} setState={setState}/>}
         {state.ui.view === 'shorts' && <ShortsView state={state} setState={setState} onExit={() => setView('today')}/>}
       </main>
-      {state.ui.view !== 'shorts' && (
-        <QuickCaptureFab state={state} setState={setState}
-          raised={!cafeOn && background?.source === 'unsplash' && !!background?.attribution?.name}/>
-      )}
       {setupOpen && <TokenSetupModal current={Sync.getToken()} onClose={()=>setSetupOpen(false)} onSubmit={connectWithToken}/>}
       <UpdateBanner/>
       {!cafeOn && background?.source === 'unsplash' && background?.attribution && <UnsplashCredit attribution={background.attribution}/>}
@@ -5074,10 +5070,11 @@ function App() {
 }
 
 /* ------------------------------------------------------------------
-   QUICK CAPTURE  ─ the + button, on every screen
+   QUICK CAPTURE  ─ the + button in Up next
    ------------------------------------------------------------------
-   Today has no capture box of its own; this is how a task goes in, one
-   tap from anywhere: a sheet with the same capture box (smart filing included)
+   Today has no capture box of its own; this is how a task goes in. It sits
+   in the Up next card rather than floating, where it covered the agenda's
+   ticks. It opens a sheet with the same capture box (smart filing included)
    and the date/list picker. It stays open after Add, for filing several
    in a row, and counts what went in. It opens at the TOP of the screen:
    the iOS keyboard comes up over the bottom half, and covered a bottom
@@ -5089,7 +5086,7 @@ function App() {
    keyboard up, and the sheet's input takes the focus over once it
    mounts — the keyboard stays.
 ------------------------------------------------------------------- */
-function QuickCaptureFab({ state, setState, raised }) {
+function QuickCapture({ state, setState }) {
   const [open, setOpen] = useState(false);
   const [added, setAdded] = useState([]);
   const proxy = useRef(null);
@@ -5099,14 +5096,11 @@ function QuickCaptureFab({ state, setState, raised }) {
     <>
       <input ref={proxy} aria-hidden="true" tabIndex={-1}
         style={{ position: 'fixed', top: 0, left: 0, width: 1, height: 1, opacity: 0, fontSize: 16, pointerEvents: 'none' }}/>
-      {!open && (
-        <button onClick={openSheet} aria-label="Add a task" data-testid="quick-capture-fab"
-          className="btn-primary fixed z-40 rounded-full flex items-center justify-center shadow-lg"
-          style={{ width: 56, height: 56, padding: 0, right: 'calc(16px + env(safe-area-inset-right, 0px))',
-                   bottom: `calc(${raised ? 52 : 20}px + env(safe-area-inset-bottom, 0px))` }}>
-          <I.plus className="w-6 h-6"/>
-        </button>
-      )}
+      <button type="button" onClick={openSheet} aria-label="Add a task" data-testid="quick-capture-fab"
+        className="btn-primary rounded-full flex items-center justify-center shrink-0"
+        style={{ width: 36, height: 36, padding: 0 }}>
+        <I.plus className="w-5 h-5"/>
+      </button>
       {open && (
         <Modal title="New task" top onClose={() => setOpen(false)}>
           <div data-testid="quick-capture-sheet">
@@ -5642,11 +5636,14 @@ function UpNext({ state, setState, setView, dKey, tasks, overdue }) {
   const label = 'text-[10px] font-mono tracking-widest mb-1.5';
   return (
     <section className="card p-4 sm:p-5" data-testid="up-next">
-      <div className="flex items-baseline justify-between gap-2 mb-3">
+      <div className="flex items-center justify-between gap-2 mb-3">
         <h2 className="font-display text-xl sm:text-2xl text-bone-100 leading-tight">
           {isToday ? 'Up next' : `${DAY_NAMES[dow]} ${sel.getDate()} ${MONTHS[sel.getMonth()]}`}
         </h2>
-        <button type="button" onClick={() => setView('tasks')} className="btn text-xs text-bone-400 hover:text-bone-100 shrink-0">All tasks →</button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button type="button" onClick={() => setView('tasks')} className="btn text-xs text-bone-400 hover:text-bone-100">All tasks →</button>
+          <QuickCapture state={state} setState={setState}/>
+        </div>
       </div>
       {blocks.length > 0 && (
         <div className="mb-4 space-y-1.5" data-testid="up-next-blocks">
@@ -7215,7 +7212,7 @@ function QuickAddTask({ state, setState, defaultDate, defaultQuadrant='plan', de
   const [title, setTitle] = useState('');
   const inputRef = useRef(null);
   /* Opened from the + button: straight into typing. (iOS only raises the
-     keyboard for a focus inside a tap — see QuickCaptureFab.) */
+     keyboard for a focus inside a tap — see QuickCapture.) */
   useEffect(() => { if (autoFocus) { inputRef.current?.focus(); if (showPicker) setOpen(true); } }, [autoFocus]);
   const [parsing, setParsing] = useState(false);
   const [filed, setFiled]     = useState(null); // last parse result, for the receipt

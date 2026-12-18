@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures.js';
 
-/* The + button: capture a task from anywhere — it is the only capture box
-   Today has. It opens a sheet with the capture box, ready to type into,
+/* The + button in Up next: it is the only capture box Today has. It sits
+   in the card, not floating over the page. It opens a sheet with the capture box, ready to type into,
    and stays open for adding several. */
 
 const PHONE = { width: 390, height: 844 };
@@ -78,12 +78,16 @@ test.describe('quick capture on a phone', () => {
     await expect.poll(async () => (await saved(page))[0]).toMatchObject({ title: 'Quarterly report', listId: 'l-work', due: '2030-01-15' });
   });
 
-  test('from another page it is there too, and the task is left undated', async ({ page }) => {
+  test('it sits in Up next, not floating', async ({ page }) => {
+    await boot(page);
+    await expect(page.getByTestId('up-next').getByTestId('quick-capture-fab')).toBeVisible();
+    expect(await fab(page).evaluate(el => getComputedStyle(el).position)).not.toBe('fixed');
+  });
+
+  test('other pages have none', async ({ page }) => {
     await boot(page, { view: 'habits' });
-    await fab(page).click();
-    await input(page).fill('Renew passport');
-    await page.keyboard.press('Enter');
-    await expect.poll(async () => (await saved(page))[0]).toMatchObject({ title: 'Renew passport', due: null });
+    await expect(page.getByTestId('up-next')).toHaveCount(0);
+    await expect(fab(page)).toHaveCount(0);
   });
 
   test('Escape or tapping outside closes it', async ({ page }) => {
